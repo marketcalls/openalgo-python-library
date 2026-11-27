@@ -31,6 +31,8 @@ OPTIONS_STOP_LIMIT_BUFFER_PERCENT = 5.0
 #: What `protect` answers when it placed a stop or will once the orders in its way end
 #: (the binding's `PROTECT_OUTCOMES`).
 PROTECT_PLACED = frozenset({"placed", "waits_for_cancels"})
+#: What `protect` answers for a leg that holds no units: nothing is placed.
+PROTECT_FLAT = "flat"
 #: Refusals of a price that mean the kernel session cannot take one now.
 _PRICE_RACES = frozenset({"session_over", "at_bar_close"})
 #: Refusals of an order's call that mean the order ended meanwhile.
@@ -115,6 +117,7 @@ def marketable_limit(price: float, side: str, tick: float) -> float:
 
 __all__ = [
     "OPTIONS_STOP_LIMIT_BUFFER_PERCENT",
+    "PROTECT_FLAT",
     "PROTECT_PLACED",
     "cancelling",
     "marketable_limit",
