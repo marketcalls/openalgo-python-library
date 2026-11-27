@@ -101,6 +101,7 @@ class GttNewsHandler:
             return
         if isinstance(news, GttAnswer):
             handled = trader.gtts.answered(news)
+            self._session.reconcile.guard.gtt_answered(trader)
             self._answered(trader, news, handled)
         elif self._unheld(trader, news):
             return

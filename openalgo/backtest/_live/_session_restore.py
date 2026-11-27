@@ -65,9 +65,11 @@ from ._fill_ledger import VENUE_REJECT_CODE
 from ._plan_release import CANDLE_LAST_READ_S
 from ._reconcile_rules import Kind, LegBooks
 from ._restart_books import LegStart, Restart
+from ._session_day_end import MODE_BREACH, SESSION_END
 from ._session_records import restored
 from ._session_restore_gtts import restore_gtts
 from ._session_saved import Saved
+from ._session_stop import CTRL_C, ERROR
 from ._session_trader import Trader
 from ._stops_gtt import overnight
 from ._stops_kernel import protect
@@ -102,10 +104,10 @@ SQUARE_OFF = "square_off"
 NOT_SENT = "not sent before the restart"
 #: How the restart line says a start ended, by its close's `stopped_by`.
 ENDED_WORDS = {
-    "ctrl_c": "was stopped by Ctrl+C",
-    "session_end": "ended at the session's end",
-    "mode_breach": "was stopped by a change of OpenAlgo's analyzer switch",
-    "error": "stopped on an error",
+    CTRL_C: "was stopped by Ctrl+C",
+    SESSION_END: "ended at the session's end",
+    MODE_BREACH: "was stopped by a change of OpenAlgo's analyzer switch",
+    ERROR: "stopped on an error",
 }
 
 

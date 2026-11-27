@@ -2,15 +2,18 @@
 `crash_sweep` holds the scenarios, the crash points, the continuations and the invariants).
 
 Each case runs its scenario once to record its crash points, then, for each crash point in
-turn, ends the process there and continues it twice (a restart the same day, and a start on
-the next trading day), each on a fresh world, and checks the invariants. Every broken one
-is named with its crash point, and the case fails listing them all.
+turn, ends the process there and continues it (a restart the same day, and a start on the
+next trading day; and each of them with the leg sold by hand while no session runs), each
+on a fresh world, and checks the invariants. Every broken one is named with its crash
+point, and the case fails listing them all.
 
 The full sweep (every scenario on both legs, in sandbox and broker modes, on both GTT book
-shapes) takes well over the suite's few minutes, so it runs only with the environment
-variable `OPENALGO_CRASH_SWEEP=full`; by default a representative subset runs (`DEFAULT`):
-the CNC leg's entry, its fired stop GTT and its GTT entry, and the NRML leg's target exit,
-each in one of the modes and book shapes in turn, with every crash point of each.
+shapes, with all four continuations) takes well over the suite's few minutes, so it runs
+only with the environment variable `OPENALGO_CRASH_SWEEP=full`; by default a representative
+subset runs (`DEFAULT`): the CNC leg's entry, its fired stop GTT and its GTT entry, and the
+NRML leg's target exit, continued without a sale by hand, and the NRML leg's trailed stop
+continued with one, each in one of the modes and book shapes in turn, with every crash
+point of each.
 """
 
 from __future__ import annotations
@@ -28,7 +31,9 @@ from crash_sweep import (
     build,
     check,
     continue_next_day,
+    continue_next_day_sold_by_hand,
     continue_same_day,
+    continue_sold_by_hand,
     run_first,
 )
 from fake_openalgo.fixtures import *  # noqa: F403
@@ -39,12 +44,25 @@ from openalgo.backtest._live._types import LOGGER_NAME
 FULL_SWEEP = ("OPENALGO_CRASH_SWEEP", "full")
 #: (analyzer, history rows) of the fake: broker and sandbox modes, both GTT book shapes.
 SHAPES = ((False, True), (True, False), (False, False), (True, True))
-#: The default subset (module docstring): (scenario, leg) of each case run by default.
-DEFAULT = (("entry", "Cnc"), ("fired", "Cnc"), ("gtt_entry", "Cnc"), ("target", "Nrml"))
+#: The continuations of a crash point, without and with a sale by hand of the leg while no
+#: session runs (module docstring).
+PLAIN = (continue_same_day, continue_next_day)
+SOLD = (continue_sold_by_hand, continue_next_day_sold_by_hand)
+#: The default subset (module docstring): (scenario, leg, whether the leg is sold by hand) of
+#: each case run by default; the shapes go round `SHAPES` in this order.
+DEFAULT = (
+    ("entry", "Cnc", False),
+    ("fired", "Cnc", False),
+    ("gtt_entry", "Cnc", False),
+    ("target", "Nrml", False),
+    ("trail", "Nrml", True),
+)
+
+Case = tuple[str, str, bool, bool, bool]
 
 
-def _cases() -> list[tuple[str, str, bool, bool]]:
-    """(scenario, leg, analyzer, history) of each case (module docstring)."""
+def _cases() -> list[Case]:
+    """(scenario, leg, analyzer, history, sold by hand) of each case (module docstring)."""
     full = os.environ.get(FULL_SWEEP[0]) == FULL_SWEEP[1]
     cases = []
     for scenario in SCENARIOS:
@@ -52,18 +70,22 @@ def _cases() -> list[tuple[str, str, bool, bool]]:
             if leg is NRML and scenario.name in CNC_ONLY:
                 continue
             if full:
-                cases += [(scenario.name, leg.name, a, h) for a, h in SHAPES]
-            elif (scenario.name, leg.name) in DEFAULT:
-                analyzer, history = SHAPES[DEFAULT.index((scenario.name, leg.name))]
-                cases.append((scenario.name, leg.name, analyzer, history))
+                cases += [
+                    (scenario.name, leg.name, a, h, s) for a, h in SHAPES for s in (False, True)
+                ]
+                continue
+            for index, (name, leg_name, sold) in enumerate(DEFAULT):
+                if (name, leg_name) == (scenario.name, leg.name):
+                    analyzer, history = SHAPES[index % len(SHAPES)]
+                    cases.append((name, leg_name, analyzer, history, sold))
     return cases
 
 
-def _id(case: tuple[str, str, bool, bool]) -> str:
-    scenario, leg, analyzer, history = case
+def _id(case: Case) -> str:
+    scenario, leg, analyzer, history, sold = case
     mode = "sandbox" if analyzer else "broker"
     shape = "history rows" if history else "active only"
-    return f"{leg}-{scenario}-{mode}-{shape}"
+    return f"{leg}-{scenario}-{mode}-{shape}" + ("-sold by hand" if sold else "")
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +97,7 @@ def _logs(caplog):
 def test_every_crash_point_continues_with_the_invariants_kept(
     make_fake_openalgo, tmp_path, caplog, case
 ):
-    name, leg_name, analyzer, history = case
+    name, leg_name, analyzer, history, sold = case
     scenario = next(s for s in SCENARIOS if s.name == name)
     leg = CNC if leg_name == CNC.name else NRML
     shape = {"analyzer": analyzer, "history": history}
@@ -88,7 +110,7 @@ def test_every_crash_point_continues_with_the_invariants_kept(
     assert points, f"{name} on {leg_name} made no journal write or venue call in its window"
     broken = []
     for target, (event, _) in enumerate(points):
-        for continuation in (continue_same_day, continue_next_day):
+        for continuation in SOLD if sold else PLAIN:
             folder = tmp_path / f"{target}-{continuation.__name__}"
             caplog.clear()
             with pytest.MonkeyPatch.context() as patch:

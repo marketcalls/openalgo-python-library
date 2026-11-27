@@ -14,19 +14,24 @@ is (a fire on a day no session ran is recorded at the child's limit, flagged
 `price_unverified` and `missed_day`). With no such reference the books cannot tell a GTT
 that fired from one cancelled by hand, and N5a's rule stands: what the books show closed
 was settled by hand. The rebuild applies the fire of each such GTT whose child no journal
-binds (`fired_by_fall`, the lead's ruling N5d-1: `_carry_rebuild_gtts`).
+binds (`fired_by_fall`, the lead's ruling N5d-1: `_carry_rebuild_gtts`), its fill flagged
+`price_unverified`, and `missed_day` too when a trading day was missed (`fired_after_save`).
 
 Quantities are signed whole units. Run by the main thread at the start.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ..calendar import Calendar
 from ._carry_books import BookReads, books_of
 from ._carry_start import REFERENCES_KEY
 from ._gtt_book import Seen, gtt_rows, seen_of
+from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED
+from ._preflight_carry import missed_days
 from ._types import Purpose
 from .journal import Journal
 
@@ -87,4 +92,23 @@ def _moved_by(gtt: Any, reference: Mapping[str, Any], books: BookReads) -> bool:
     return found.units == int(reference["units"]) + signed
 
 
-__all__ = ["fired_by_fall", "may_have_fired"]
+def fired_after_save(
+    spec: Any,
+    journal: Journal,
+    days: tuple[dt.date, dt.date],
+    rows: Mapping[int, Any],
+    books: BookReads | None,
+    calendar: Calendar,
+) -> tuple[frozenset[int], tuple[str, ...]]:
+    """For the rebuild of strategy `spec`'s session of the first of `days` at the start of
+    the second (module docstring): the journal's stop GTTs of its save (`rows`) that fired
+    after the save by the leg's fall in the start's `books` (`fired_by_fall`), and the flags
+    their fills carry: `price_unverified`, and `missed_day` when a trading day between the
+    two was missed. Raises JournalError when the journal cannot be read."""
+    day, today = days
+    fell = fired_by_fall(spec.name, day, rows.values(), books, journal)
+    missed = missed_days(spec.exchange, day, today, calendar)
+    return fell, (PRICE_UNVERIFIED, MISSED_DAY) if missed else (PRICE_UNVERIFIED,)
+
+
+__all__ = ["fired_after_save", "fired_by_fall", "may_have_fired"]

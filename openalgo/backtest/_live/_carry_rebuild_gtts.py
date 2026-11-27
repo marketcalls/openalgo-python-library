@@ -306,15 +306,7 @@ def _child_fills(
         return
     update = context.journal.last_update(bound.order_id, day=bound.day)
     if update is None:
-        if row.purpose is not Purpose.STOP:
-            # A strategy's GTT order fired and its child, which buys or sells to open, was
-            # bound with no word of what it filled: as an opening order of the save still
-            # working, the books judge it (`_carry_unrecorded`).
-            terms = row.terms
-            done.opening.append(
-                f"{_name(view, row)}'s child order {bound.order_id} ({terms.side} "
-                f"{terms.quantity} {row.symbol})"
-            )
+        _unheard(view, row, bound.order_id, done)
         return
     done.latest_ns = max(done.latest_ns, update.ts_recv_ns)
     filled = round(float(order["filled_units"]))
@@ -330,6 +322,19 @@ def _child_fills(
     result = ledger.apply(update)
     if result.increment is not None or result.ended is not None:
         done.applied += 1
+
+
+def _unheard(view: Mapping[str, Any], row: GttBinding, order_id: str, done: GttsApplied) -> None:
+    """The bound child `order_id` of fired GTT `view` (journal GTT `row`) with no word of
+    what it filled: a strategy's GTT order's child, which buys or sells to open, is named
+    as an opening order of the save still working, which the books judge
+    (`_carry_unrecorded`); a stop GTT's is left to the start's read of the books."""
+    if row.purpose is Purpose.STOP:
+        return
+    terms = row.terms
+    done.opening.append(
+        f"{_name(view, row)}'s child order {order_id} ({terms.side} {terms.quantity} {row.symbol})"
+    )
 
 
 def _fell(

@@ -22,8 +22,8 @@ off it and off the console), and the log lines that say why a decision sent noth
   decided on because its indicators are not ready at INFO, later ones at DEBUG.
 - **An alert**: the first order of a strategy the kernel refused for margin in a start
   (its free cash could not margin it) is a WARN alert too, naming the strategy, the
-  order, its capital and what to do (the lead's ruling N5d-8 (a)); later ones are the
-  INFO lines only.
+  order, its capital and what to do (the lead's ruling N5d-8 (a)); later ones of the start
+  are the INFO lines only.
 
 Diagnostic only (the alert included): nothing here changes a decision, an order or a
 figure. Four 1-minute
@@ -41,7 +41,7 @@ from .._calendar_convert import format_ist
 from .._engine import call
 from .._reject_reasons import REASONS
 from .._series import Bar
-from .._summary import _rupees
+from ..report._format import indian_digits
 from ._plan_catch_up import StrategyPlan
 from ._types import LOGGER_NAME, AlertKind, AlertsLike
 
@@ -115,7 +115,8 @@ class DecisionNotes:
         """The first order of the strategy refused at submission for margin in this start:
         one WARN alert naming the strategy, the order, its capital and what to do (the
         lead's ruling N5d-8 (a): an INFO line every bar let a strategy sit idle all day
-        unseen); later ones are the INFO lines only."""
+        unseen); later ones are the INFO lines only. The order's margin in rupees is not
+        named: the kernel's binding gives no order's modelled margin."""
         if self._alerts is None or self._told_margin:
             return
         self._told_margin = True
@@ -125,8 +126,8 @@ class DecisionNotes:
             AlertKind.WARN,
             f"{self._name}: its {order['side']} order o{number} of "
             f"{units_text(order['quantity_units'])} {spec.symbol} {spec.exchange} was refused "
-            f"before it was sent: {why} of its capital of {_rupees(spec.capital)}; "
-            f"{what_to_do}. Later refusals of the day are logged only",
+            f"before it was sent: {why} of its capital of Rs {indian_digits(spec.capital)}; "
+            f"{what_to_do}. Later refusals of this start are logged only",
         )
 
     def decided(

@@ -13,11 +13,23 @@ leg's stop order apply to its stop GTT:
 - **Guarded**: a stop GTT placed again, or modified to more units than rest, beyond the
   room (`_reconcile_rules.exit_room`) is held, as a stop order placed again is: with CNC
   its child would sell the user's own holdings, with NRML it would take the position
-  through zero. A trail (the same units) goes.
+  through zero. A trail, a breakeven move or a cut (the same units or fewer) is held too
+  while its units are beyond the room (the review of unit N5d, round 1): a leg sold
+  outside the session with nothing to explain it, which a start resumes as a mismatch
+  (20-positional-live 7.3), keeps its stop GTT where it rests for the units it was placed
+  for, never moved nearer the market for units the account no longer holds; within the
+  room it goes.
 - **Released** once the leg is neither guarded nor awaiting a read: each held GTT call
   whose kernel GTT still waits for it goes, in order (the books agree then, and the
   kernel fits its stop to an adopted sale by a modify that waits behind a held place);
   one the kernel no longer waits for (the GTT fired or ended meanwhile) is dropped.
+- **Held, and bound**: the place of a stop GTT the journal shows under way since before a
+  restart (its answer lost at a crash) is held as any place, and a copy that places
+  nothing goes all the same (`bind_only`): it binds the GTT the broker may hold for it, so
+  the session follows it, and with none found leaves the held place to settle it again
+  once the books agree (`_gtt_send_confirm`, "Not placed again"). Once the copy is
+  answered placed, the held place is dropped (`HeldRequests.gtt_answered`), its kernel
+  GTT waiting for it no more.
 - **After the session's last lines**: only what takes exposure away goes, as for orders:
   the cancel of a GTT order, the cancel of a stop GTT once the engine holds the leg flat,
   and a modify that only lowers a stop GTT's units.
@@ -27,6 +39,7 @@ Quantities are whole units. Used by the loop only.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from .._engine import call
@@ -58,9 +71,25 @@ def gtt_holds(
     if broker is None:
         # A stop placed again rests until triggered: only a guarded leg's is held.
         return False
+    room = exit_room(engine, broker)
     if request.action is GttAction.MODIFY and request.quantity <= _resting_units(trader, request):
-        return False
-    return hold_all or request.quantity > exit_room(engine, broker)
+        # A trail or a cut moves a GTT already resting for its units: it goes only within
+        # the room, so a stop is never moved nearer the market for units the account no
+        # longer holds (a sale outside the session that the books do not explain).
+        return request.quantity > room
+    return hold_all or request.quantity > room
+
+
+def bind_only(request: Any) -> GttRequest | None:
+    """The copy of a held `request` that goes all the same (module docstring "Held, and
+    bound"): for the place of a GTT the journal shows under way since before a restart
+    (`seq` given), one that binds a GTT of its shape the broker holds and places none
+    (`place_again` False); None for any other request."""
+    if not isinstance(request, GttRequest) or request.action is not GttAction.PLACE:
+        return None
+    if request.seq is None or not request.place_again:
+        return None
+    return replace(request, place_again=False)
 
 
 def gtt_takes_away(trader: Any, request: GttRequest) -> bool:
@@ -99,4 +128,4 @@ def _resting_units(trader: Any, request: GttRequest) -> int:
     return 0 if view is None else round(float(view["quantity_units"]))
 
 
-__all__ = ["gtt_awaited", "gtt_holds", "gtt_takes_away"]
+__all__ = ["bind_only", "gtt_awaited", "gtt_holds", "gtt_takes_away"]

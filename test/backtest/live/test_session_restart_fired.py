@@ -407,3 +407,32 @@ def test_a_later_restart_of_the_day_after_a_fire_was_settled_resumes_unlocked_an
         if c.detail["request"].get("orderid") == child.order_id
     ] == []
     assert not alerts(caplog, "error") and not alerts(caplog, "reconcile_mismatch")
+
+
+@BOOKS
+def test_a_stop_gtt_fired_with_its_child_partly_filled_during_the_downtime_resumes_the_rest(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, history
+):
+    # Broker mode only: the sandbox fills whole orders. A gap to 491.00 fires the GTT and its
+    # child (a SELL LIMIT at 492.00) fills 4 of its 10 units during the downtime, so the
+    # restart finds 6 held: a partial fall toward the GTT's move (the lead's ruling N5d-6).
+    # It resumes the leg, binds the child with its 4 units, and the child sells the other 6
+    # at 492.00 once SBIN trades at 493.00 from 14:47; nothing else is sent.
+    world = down_world(make_fake_openalgo, monkeypatch, tmp_path, False, history)
+    world.trace.waive("isolation", "the fired GTT's child filled part with no session running")
+    world.trace.waive("the sum rule", "the child's first 4 units filled while no session ran")
+    at_price(world, ist(14, 46, 10), GAP_PRICE)
+    at_price(world, ist(14, 47), BACK_PRICE)
+    trade_at(world, ist(14, 46, 10), GAP_PRICE)
+    child = child_of_the_gtt(world)
+    world.fake.fill(child.order_id, 4, price=GTT_LIMIT)
+    assert world.fake.position("SBIN", "NSE") == 6
+
+    outcome = restarted(world)
+
+    assert sorted(sold(outcome)) == [("SELL", 4, GTT_LIMIT, ()), ("SELL", 6, GTT_LIMIT, ())]
+    assert child_of_the_gtt(world).status == "complete"
+    assert outcome.open_positions == ()
+    assert locks_of(outcome) == set()
+    assert sent_since_restart(world) == []
+    assert not alerts(caplog, "error")

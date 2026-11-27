@@ -28,7 +28,12 @@ close runs.
 **The continuations**: the same day, 30 seconds after the crash, a restart that runs four
 minutes; or the market runs on to the day's end with no session (a GTT may fire, a child
 or an exit fill), and the next trading day's session runs from 14:40:05 IST for six
-minutes. Both end with Ctrl+C, which keeps CNC and NRML legs.
+minutes. Both end with Ctrl+C, which keeps CNC and NRML legs. Either may have the leg sold
+by hand while no session runs (`sold_by_hand`: 10 seconds after the crash, or at the next
+day's start, its trades not in the trade book the session reads, so nothing explains the
+fall), the price then rising `RISE_AFTER_SALE` points from a minute after the start, which
+trails a stop, moves it to breakeven and reaches a target: none of them may send a GTT or
+an order for units the account no longer holds.
 
 **The invariants** (`check`), over the fake's books and the continuation's outcome:
 never two stop GTTs of one leg active at once; never a GTT placed or modified for more
@@ -36,11 +41,13 @@ units than the account holds on the leg's side; never an exit the books do not e
 (each fill the engine took is a broker order's, by units, or a fired GTT's missed child,
 flagged price_unverified; no fill adopted from another order's trade, since no other
 order trades); entries locked exactly with an alert (a reconciliation or GTT lock comes
-with an ERROR or RECONCILE_MISMATCH alert naming the strategy, and with no such lock the
-engine's units equal the broker's); and every order working and GTT resting at the
+with an ERROR or RECONCILE_MISMATCH alert naming the strategy, with no such lock the
+engine's units equal the broker's, and with nothing done outside the session no
+reconciliation lock stands while they are equal); and every order working and GTT resting at the
 broker is followed by the session (the journal's open orders and GTTs) or named in its
 lines. A start refused is a finding too, unless the scenario's crash point makes the
-refusal the design's.
+refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `FLAT_REFUSAL` and
+`AMBIGUOUS_REFUSAL`).
 
 Times are UTC nanoseconds on the fake's clock, prices rupees, quantities units.
 """
@@ -98,16 +105,29 @@ VENUE_CALLS = (
     "modifygttorder",
     "cancelgttorder",
 )
-#: The locks that mean the session could not tell something.
-CANNOT_TELL = frozenset({"reconciliation", "gtt_unresolved"})
+#: The locks that mean the session could not tell something: a reconciliation mismatch and
+#: a GTT whose fate is unresolved.
+RECONCILIATION = "reconciliation"
+CANNOT_TELL = frozenset({RECONCILIATION, "gtt_unresolved"})
 #: The words of the one refusal of a start the design makes after a crash (unit N5c, the
 #: lead's ruling D5): the next day's start, when an order still worked at a crash before
 #: the day-close record and the books show units its last save and the journal's updates
 #: do not (the trade book covers only today, so what it filled cannot be told from units
 #: of the user's own). The sweep counts it as kept, not broken.
 DECIDED_REFUSAL = "without its day-close record, and the books show"
+#: The words of the refusal a same-day restart keeps for a leg whose stop is a day stop order
+#: (MIS, or `positional_stops="rearm_daily"`) that the books show flat with nothing to
+#: explain it (16-session-design 5.5): the sweep counts it as kept after a sale by hand.
+FLAT_REFUSAL = "OpenAlgo's books show none and no trade explains it"
+#: The words of the refusal of a restart whose unanswered order (an exit whose answer the
+#: crash lost) the order book cannot tell apart from the sale by hand, which has its very
+#: shape (16-session-design 5.5): kept after a sale by hand too.
+AMBIGUOUS_REFUSAL = "cannot be told apart in the order book from"
 #: How long each continuation runs, seconds, and the wait before a same-day restart.
 SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
+#: After a crash, when a sale by hand is made (seconds; before the restart), and how far the
+#: price rises (points) a minute after the continuation starts (module docstring).
+SOLD_AFTER_S, RISE_AFTER_SALE, RISE_AFTER_S = 10, 4.0, 60
 
 
 @dataclasses.dataclass(frozen=True)
@@ -333,6 +353,7 @@ class Sweep:
     points: CrashPoints
     gtt_calls: GttCalls
     earlier_fills: dict[str, int] = dataclasses.field(default_factory=dict)
+    sold_by_hand: bool = False
 
 
 def build(
@@ -419,20 +440,69 @@ def run_first(sweep: Sweep) -> Any:
         return None
 
 
-def continue_same_day(sweep: Sweep) -> Any:
-    """The same day's restart, `RESTART_AFTER_S` after the crash, run for `SAME_DAY_RUN_S`
-    (module docstring). Returns its outcome, or the error that refused it."""
+def continue_same_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
+    """The same day's restart, `RESTART_AFTER_S` after the crash, run for `SAME_DAY_RUN_S`,
+    the leg `sold_by_hand` first when asked (module docstring). Returns its outcome, or the
+    error that refused it."""
     world = sweep.world
     sweep.points.active = False
-    world.script.sleep(RESTART_AFTER_S)
+    if sold_by_hand:
+        world.script.sleep(SOLD_AFTER_S)
+        sell_by_hand(sweep)
+        world.script.sleep(RESTART_AFTER_S - SOLD_AFTER_S)
+    else:
+        world.script.sleep(RESTART_AFTER_S)
     world.stop, world.feed = StopFlag(), None
     world.stop_at(world.fake.clock.now() + SAME_DAY_RUN_S * NS)
     return _run(sweep)
 
 
-def continue_next_day(sweep: Sweep) -> Any:
+def continue_sold_by_hand(sweep: Sweep) -> Any:
+    """`continue_same_day` with the leg sold by hand while no session runs."""
+    return continue_same_day(sweep, sold_by_hand=True)
+
+
+def continue_next_day_sold_by_hand(sweep: Sweep) -> Any:
+    """`continue_next_day` with the leg sold by hand at the next day's start."""
+    return continue_next_day(sweep, sold_by_hand=True)
+
+
+def sell_by_hand(sweep: Sweep) -> None:
+    """Sell the account's units of the leg by hand (a MARKET order of no strategy of the
+    session), the sale's trades left out of every trade book the session reads, so nothing
+    explains the fall; then the price rises `RISE_AFTER_SALE` points from `RISE_AFTER_S`
+    after the continuation's start (module docstring)."""
+    world, leg = sweep.world, sweep.leg
+    sweep.sold_by_hand = True
+    held = _held(world.fake._venue, leg)
+    if held > 0:
+        answer = world.fake.client().placeorder(
+            strategy="manual",
+            symbol=leg.symbol,
+            action="SELL",
+            exchange=leg.exchange,
+            price_type="MARKET",
+            product=leg.product,
+            quantity=held,
+        )
+        world.fake.hide_trades(str(answer["orderid"]), reads=10_000)
+    rise_at = world.fake.clock.now() + (RESTART_AFTER_S - SOLD_AFTER_S + RISE_AFTER_S) * NS
+    if leg is CNC:
+        before = world.script.price
+        world.script.price = lambda now_ns: (
+            before(now_ns) + (RISE_AFTER_SALE if now_ns >= rise_at else 0.0)
+        )
+    else:
+        moved = world.future_price
+        world.future_price = lambda now_ns: (
+            moved(now_ns) + (RISE_AFTER_SALE if now_ns >= rise_at else 0.0)
+        )
+
+
+def continue_next_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
     """The market runs to the day's end with no session, then the next trading day's
-    session (module docstring). Returns its outcome, or the error that refused it."""
+    session, the leg `sold_by_hand` at its start when asked (module docstring). Returns its
+    outcome, or the error that refused it."""
     world, leg = sweep.world, sweep.leg
     sweep.points.active = False
     world.script.sleep((on(DAY1, 15, 32) - world.fake.clock.now()) / NS)
@@ -449,6 +519,8 @@ def continue_next_day(sweep: Sweep) -> Any:
     world.future = FUTURE if leg is NRML else None
     world.day = DAY1
     to_day(world, DAY2)
+    if sold_by_hand:
+        sell_by_hand(sweep)
     world.stop, world.feed = StopFlag(), None
     world.stop_at(on(DAY2, 14, 40, 5) + NEXT_DAY_RUN_S * NS)
     return _run(sweep)
@@ -466,7 +538,7 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     (or the error that refused it), `alerted` the texts of the runs' ERROR and
     RECONCILE_MISMATCH alerts: each one broken, in words, none when all hold."""
     if isinstance(outcome, Exception):
-        if _decided(outcome):
+        if _decided(outcome) or _flat_refused(sweep, outcome):
             return []
         return [f"the start was refused: {outcome}"]
     broken: list[str] = []
@@ -488,6 +560,16 @@ def _decided(error: Exception) -> bool:
     the day-close record."""
     failures = getattr(error, "failures", ())
     return bool(failures) and all(DECIDED_REFUSAL in failure for failure in failures)
+
+
+def _flat_refused(sweep: Sweep, error: Exception) -> bool:
+    """Whether a refused start is one a sale by hand makes the design's: the same-day
+    refusal of a leg whose stop is a day stop order (`FLAT_REFUSAL`), or of an unanswered
+    order the sale cannot be told apart from (`AMBIGUOUS_REFUSAL`)."""
+    if not sweep.sold_by_hand:
+        return False
+    day_stop = dict(sweep.scenario.options).get("positional_stops") == "rearm_daily"
+    return (day_stop and FLAT_REFUSAL in str(error)) or AMBIGUOUS_REFUSAL in str(error)
 
 
 def _one_stop_gtt(sweep: Sweep) -> list[str]:
@@ -555,6 +637,10 @@ def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str
         return [f"entries locked ({sorted(locked)}) with no alert naming {name}"]
     if not locked and engine != broker:
         return [f"the engine holds {engine} units, the broker {broker}, and nothing is locked"]
+    if RECONCILIATION in locked and engine == broker and not sweep.sold_by_hand:
+        # Nothing was done outside the session: a mismatch lock with the books agreeing
+        # with the engine is a lock taken when everything could be told.
+        return [f"entries locked as a mismatch while the engine and the broker hold {engine}"]
     return []
 
 
@@ -608,7 +694,10 @@ __all__ = [
     "build",
     "check",
     "continue_next_day",
+    "continue_next_day_sold_by_hand",
     "continue_same_day",
+    "continue_sold_by_hand",
     "run_first",
+    "sell_by_hand",
     "strategy_of",
 ]

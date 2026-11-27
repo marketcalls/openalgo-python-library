@@ -35,8 +35,9 @@ from ._reconcile_rules import Kind, RestartKind, Trade, unexplained_by
 
 #: What a trader does when a position the journal holds is gone from OpenAlgo's books with
 #: no trade to explain it (16-session-design 5.5: the restart cannot tell a position book
-#: that lags from a close outside the session, so it resumes nothing). A CNC or NRML leg is
-#: never refused so (20-positional-live 7.3, `_restart_fired`).
+#: that lags from a close outside the session, so it resumes nothing). A CNC or NRML leg
+#: alone on its instrument whose stop is a GTT is never refused so (20-positional-live 7.3,
+#: `_restart_fired`).
 UNEXPLAINED_FLAT_ADVICE = (
     "The restart cannot tell a position book that lags from a position closed outside the "
     "session, so it resumes none of the session's strategies: check the position, order "

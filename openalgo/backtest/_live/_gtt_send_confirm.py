@@ -12,6 +12,13 @@ and its leg's units judged by both. A child found by either refuses the cancel f
 replace: the answer is UNRESOLVED and nothing is placed again, and the follower takes the
 GTT over with both sets of terms.
 
+**Not placed again** (the review of unit N5d, round 1): a settle of a place under way at a
+restart that may not place the GTT again (`GttRequest.place_again` False) binds a GTT of
+its shape the broker holds, as any settle does, and with none found places nothing
+(`_not_again`): a strategy's GTT entry, whose entries are locked, is answered REFUSED; a
+stop GTT, whose new place the exit guard holds while the books show fewer units than the
+leg, is answered nothing, and the guard's held place settles it again once they agree.
+
 Times are UTC nanoseconds. Used by the worker's thread only.
 """
 
@@ -29,7 +36,7 @@ from ._gtt_follow import GttFollower
 from ._gtt_reads import BookRead, GttReader
 from ._gtt_types import GttAnswerKind, GttRequest, gtt_key
 from ._journal_gtt_rows import GttBinding, GttState, GttTerms
-from ._types import LOGGER_NAME
+from ._types import LOGGER_NAME, Purpose
 from ._worker_queue import WorkerQueue
 from .journal import Journal
 
@@ -39,6 +46,16 @@ logger = logging.getLogger(LOGGER_NAME)
 #: placed again.
 NOT_FOUND_NOTE = "its place was unanswered and the GTT book did not show it: placed again"
 REPLACED_NOTE = "cancelled to be placed again: its modify could not be told"
+#: What becomes of a settle that may not place again and finds no GTT of its shape: a GTT
+#: entry's journal note and refusal, and a stop GTT's log line.
+NOT_AGAIN_NOTE = (
+    "its place was unanswered before the restart and the GTT book does not show it: not "
+    "placed again while the strategy's entries are locked"
+)
+NOT_AGAIN_STOP = (
+    "its place was unanswered before the restart and the GTT book does not show it: it is "
+    "placed once OpenAlgo's books show the leg's units"
+)
 _NS = NANOS_PER_SECOND
 
 
@@ -119,6 +136,8 @@ class Confirmations:
             self._journal.bind_gtt(pending.seq, verdict.trigger_id)
             pending.trigger_id, pending.misses = verdict.trigger_id, 0
             self._act(pending, self._judge(pending, read), read)
+        elif step is Step.PLACE_AGAIN and not pending.request.place_again:
+            self._not_again(pending)
         elif step is Step.PLACE_AGAIN:
             self._drop(pending)
             self._journal.set_gtt_state(pending.seq, GttState.NOT_PLACED, note=NOT_FOUND_NOTE)
@@ -229,6 +248,20 @@ class Confirmations:
         else:
             self._follower.take_over(gtt, read, also)
 
+    def _not_again(self, pending: Pending) -> None:
+        """A settle of a place under way that may not place again (`place_again` False)
+        found no GTT of its shape (module docstring "Not placed again"): the journal's
+        place stays under way. A strategy's GTT entry is answered REFUSED, its entries
+        locked; a stop GTT is answered nothing, its place left to the exit guard, which
+        holds it until the books agree and then settles it again."""
+        self._drop(pending)
+        request = pending.request
+        if request.purpose is Purpose.ENTRY:
+            self._journal.set_gtt_state(pending.seq, GttState.NOT_PLACED, note=NOT_AGAIN_NOTE)
+            self._answer(request, GttAnswerKind.REFUSED, message=NOT_AGAIN_NOTE)
+            return
+        logger.info("GTT request %d (%s): %s", request.request_id, request.leg, NOT_AGAIN_STOP)
+
     def _drop(self, pending: Pending) -> None:
         if self._pending.get(pending.seq) is pending:
             del self._pending[pending.seq]
@@ -238,4 +271,4 @@ class Confirmations:
             self._follower.forget(pending.seq)
 
 
-__all__ = ["NOT_FOUND_NOTE", "REPLACED_NOTE", "Confirmations"]
+__all__ = ["NOT_AGAIN_NOTE", "NOT_AGAIN_STOP", "NOT_FOUND_NOTE", "REPLACED_NOTE", "Confirmations"]

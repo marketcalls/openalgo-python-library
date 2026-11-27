@@ -48,6 +48,14 @@ def _logs(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
 
+def active_only(world, options):
+    """Without history rows, the sandbox's GTT book lists active GTTs only too, as one
+    OpenAlgo server's sandbox was seen to on 2026-11-27 (`positional_samples.BOOKS` makes
+    only the broker's book so)."""
+    if not options.get("history", True):
+        world.fake.sandbox_gtt_book_active_only()
+
+
 def fired_with_its_child_unbound(
     make_fake_openalgo, monkeypatch, tmp_path, *, child_fills=False, **options
 ):
@@ -59,6 +67,7 @@ def fired_with_its_child_unbound(
     SBIN trades at 493.00 after the crash, which fills the child. The exchange's close
     cancels it otherwise. SBIN trades at 500.00 again from Tuesday's start."""
     world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, trades_until=(15, 32), **options)
+    active_only(world, options)
     world.trace.waive("protected", "the session crashed: its windows end with it")
     world.trace.waive("no orphan", "the session crashed with the fired GTT's child working")
     world.trace.waive("books agree", "the session crashed before the child was bound")
@@ -164,6 +173,7 @@ def gone_after_the_save(make_fake_openalgo, monkeypatch, tmp_path, *, child_fill
     then, before the loop takes the finding (the save holds the GTT resting). A child that
     did not fill is cancelled by the exchange's close."""
     world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, trades_until=(15, 32), **options)
+    active_only(world, options)
     world.trace.waive("protected", "the session crashed: its windows end with it")
     world.trace.waive("no orphan", "the session crashed with the fired GTT's child working")
     world.trace.waive("books agree", "the session crashed before the child was found")
@@ -255,7 +265,9 @@ def test_a_stop_gtt_gone_after_the_save_whose_child_did_not_fill_is_never_taken_
     assert [c.what for c in later if c.what == "placeorder"] == []
     assert len([g for g in gtts(world) if g[0] == "active"]) <= 1
     assert held(world) == 10
-    triggered_row = history or analyzer
+    # A book of active GTTs only (the broker's, or the sandbox's as seen on 2026-11-27)
+    # shows it gone; one with history rows shows it triggered.
+    triggered_row = history
     if triggered_row:
         assert any(lock.reason == "gtt_unresolved" for lock in outcome.locks)
     else:

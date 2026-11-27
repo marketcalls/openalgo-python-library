@@ -23,11 +23,14 @@ hands the loop that finding, `_session_restore_gtts`). One the save holds fired 
 (Triggered, or its child filled) moved the saved position itself and counts no more. The
 day's GTT children the journal binds are the session's own orders.
 
-Any other fall of a CNC or NRML leg is a reconciliation mismatch (7.3), never a refusal of
-the start: the strategy's entries are locked from the start, an alert names the figures,
-and nothing is exited (`Reconciler.differs_at_start`). The trade book's trades of the
-child, an order the journal does not know yet, are never adopted as another order's: the
-fired GTT explains the fall first.
+Any other fall of a CNC or NRML leg whose stop is a GTT is a reconciliation mismatch (7.3),
+never a refusal of the start: the strategy's entries are locked from the start, an alert
+names the figures, nothing is exited (`Reconciler.differs_at_start`), and the exit guard
+holds every move of its stop GTT for units the books do not show
+(`_reconcile_guard_gtt`). A leg whose stop is a day stop order
+(`positional_stops="rearm_daily"`) that the books show flat refuses the start as an MIS leg
+does (`fired_verdict`). The trade book's trades of the child, an order the journal does not
+know yet, are never adopted as another order's: the fired GTT explains the fall first.
 
 Quantities are signed whole units. Run by the main thread at the start.
 """
@@ -143,19 +146,25 @@ def fired_verdict(
     broker_units: int,
     judged: tuple[RestartKind, Kind],
     moves: frozenset[int],
+    *,
+    stop_gtt: bool,
 ) -> tuple[RestartKind, Kind]:
     """How a CNC or NRML leg of a same-day restart resumes (module docstring): `judged` is
     what the restart rules found of its `journal_units` against the `broker_units`,
     `moves` its GTTs' moves by firing that the start found fired or gone (`saved_moves`).
     A difference toward a move, by at most its units, resumes the leg; an unexplained fall
-    is a mismatch (`RestartKind.DIFFERS`), never a refusal."""
+    of a leg whose stop is a GTT (`stop_gtt`) is a mismatch (`RestartKind.DIFFERS`), never
+    a refusal. A leg whose stop is a day stop order (`positional_stops="rearm_daily"`)
+    keeps the refusal of one the books show flat (`RestartKind.UNEXPLAINED_FLAT`), as an
+    MIS leg does (16-session-design 5.5): its stop works at the broker, and the exit guard
+    lets a trail of a working stop order go for its units."""
     verdict, kind = judged
     if verdict is RestartKind.RESUME:
         return judged
     difference = broker_units - journal_units
     if any(_toward(difference, move) for move in moves):
         return RestartKind.RESUME, Kind.AGREE
-    if verdict is RestartKind.UNEXPLAINED_FLAT:
+    if verdict is RestartKind.UNEXPLAINED_FLAT and stop_gtt:
         return RestartKind.DIFFERS, kind
     return judged
 

@@ -211,16 +211,25 @@ def _not_continued(held: Unrecorded, done: Rebuilt, books: BookReads) -> str:
         return _loose_words(loose)
     if not done.opening:
         return ""
-    found = [books_of(books, leg).units for leg in held.legs]
-    if all(units == done.units for units in found):
+    found = [(leg, books_of(books, leg).units) for leg in sorted(held.legs)]
+    if all(units == done.units for _, units in found):
         return ""
-    shown = ", ".join("unreadable" if units is None else str(units) for units in found)
-    return (
+    shown = ", ".join("unreadable" if units is None else str(units) for _, units in found)
+    words = (
         f"{' and '.join(done.opening)} still worked when its session of {done.day} stopped "
         f"without its day-close record, and the books show {shown} units where its last save "
         f"and the journal's updates hold {done.units}: the start cannot tell what that order "
         "filled after the stop from units of your own"
     )
+    stops = [gtt for gtt in held.gtts if gtt.purpose is Purpose.STOP]
+    resting = [gtt for gtt in stops if gtt.seq not in {*done.fired, *done.fell}]
+    unstopped = [f"{units} {symbol} {exchange}" for (symbol, exchange, _), units in found if units]
+    if not resting and unstopped:
+        # Nothing of the session rests at the broker for them (the review of unit N5d,
+        # round 1): the trader is told, since the refused start places no stop.
+        held_words = " and ".join(unstopped)
+        words += f"; {held_words} held with no stop at the broker: place a stop or close them"
+    return words
 
 
 def set_aside(

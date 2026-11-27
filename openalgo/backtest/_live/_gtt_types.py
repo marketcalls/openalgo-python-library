@@ -11,7 +11,10 @@ the GTT follower's findings come as `GttOutcome`s. Every GTT is a SINGLE GTT (P6
   GTT entry) and its priority; a modify or cancel names the journal's GTT it is of (`seq`,
   from the place's answer). A place that names one (`seq`) is a place the journal shows
   under way and unbound at a restart: the worker settles it as an unanswered place and
-  sends it only as that rule allows (`_gtt_send`; the lead's ruling N5a-5).
+  sends it only as that rule allows (`_gtt_send`; the lead's ruling N5a-5). Such a settle
+  that may not place the GTT again (`place_again` False: the leg's exit guard holds a new
+  place of its stop GTT, or the strategy's entries are locked) binds a GTT of its shape the
+  broker holds and places none (`_gtt_send_confirm`).
 - **An answer** to a request (`GttAnswerKind`): placed (the broker holds it, a book read
   showed it), refused with the broker's message (kept across starts when it repeats a
   refusal of an earlier day, 3.5), modified, modify refused, cancelled, cancel refused, or
@@ -87,8 +90,9 @@ class Direction(enum.Enum):
 class GttRequest:
     """One GTT call for the order worker (module docstring). `request_id` is the session's
     request number, `gtt_id` the kernel's; `seq` the journal's GTT a modify or cancel is of,
-    or a place under way since before a restart is (None for a new place). Raises LiveError
-    when the request cannot be sent as it stands."""
+    or a place under way since before a restart is (None for a new place); `place_again`,
+    whether such a settle may place the GTT again when the GTT book shows none (module
+    docstring). Raises LiveError when the request cannot be sent as it stands."""
 
     request_id: int
     action: GttAction
@@ -105,6 +109,7 @@ class GttRequest:
     direction: Direction
     priority: Priority
     seq: int | None = None
+    place_again: bool = True
 
     def __post_init__(self) -> None:
         problem = _problem(self)

@@ -57,18 +57,16 @@ from .._series import ist_time
 from ..calendar import Calendar
 from ..errors import ConfigError, LiveError
 from ._carry_books import BookReads
-from ._carry_fired import fired_by_fall
+from ._carry_fired import fired_after_save
 from ._carry_rebuild_gtts import GttContext, NamedWords, apply, unsent
 from ._carry_rebuild_record import add_record_parts
 from ._carry_start import BINDINGS_KEY
 from ._fill_ledger import FillLedger
-from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED
 from ._journal_gtt_rows import GttState
 from ._order_state import ENTRY_PURPOSES
 from ._plan_catch_up import INSTRUMENT
 from ._plan_engine import session_engine
 from ._plan_setup import with_facts
-from ._preflight_carry import missed_days
 from ._preflight_plan import InstrumentFacts
 from ._session_restore_gtts import journal_rows
 from ._session_saved import KERNEL_INSTRUMENTS_KEY, Saved, read_saved
@@ -165,12 +163,7 @@ def rebuild(
     if found is None:
         raise LiveError(f"{name}: no save of its session of {day} is in the journal")
     saved = read_saved(found.state, name, spec.product)
-    instruments = found.state.get(KERNEL_INSTRUMENTS_KEY)
-    if not instruments:
-        raise LiveError(
-            f"{name}: its save of {day} names no instruments (an earlier version of openalgo "
-            "wrote it), so what it holds cannot be rebuilt"
-        )
+    instruments = _instruments(found.state, name, day)
     rows = journal_rows(journal, name, day, saved.bindings)
     days = (day, today)
     views = _gtt_views(_engine(spec, day, saved, instruments, calendar), saved, days, name)
@@ -178,9 +171,7 @@ def rebuild(
     pairs = _restore(engine, saved, days, unsent(views, rows), name)
     tick = float(instruments[INSTRUMENT]["tick_size"])
     orders = _orders(engine, saved, pairs, journal, day, tick)
-    fell = fired_by_fall(name, day, rows.values(), books, journal)
-    missed = missed_days(spec.exchange, day, today, calendar)
-    flags = (PRICE_UNVERIFIED, MISSED_DAY) if missed else (PRICE_UNVERIFIED,)
+    fell, flags = fired_after_save(spec, journal, days, rows, books, calendar)
     context = GttContext(journal, tick, orders.handled, fell, flags, found.saved_ns)
     gtts = apply(engine, views, rows, context)
     if gtts.unaccounted:
@@ -210,13 +201,31 @@ def rebuild(
         fired=tuple(gtts.fired),
         fell=tuple(gtts.fell),
     )
-    carried[REBUILT_KEY] = {
+    carried[REBUILT_KEY] = _account(rebuilt)
+    return rebuilt
+
+
+def _account(rebuilt: Rebuilt) -> dict[str, Any]:
+    """The record's account of its rebuild, under `REBUILT_KEY` (module docstring, "The
+    record")."""
+    return {
         "stopped_ns": rebuilt.stopped_ns,
         "saved_ns": rebuilt.saved_ns,
         "updates": rebuilt.updates,
         "named": list(rebuilt.named),
     }
-    return rebuilt
+
+
+def _instruments(state: Mapping[str, Any], name: str, day: dt.date) -> Any:
+    """The instruments strategy `name`'s save of `day` (its `state`) names (module
+    docstring, "The session rebuilt"). Raises LiveError for a save that names none."""
+    instruments = state.get(KERNEL_INSTRUMENTS_KEY)
+    if not instruments:
+        raise LiveError(
+            f"{name}: its save of {day} names no instruments (an earlier version of openalgo "
+            "wrote it), so what it holds cannot be rebuilt"
+        )
+    return instruments
 
 
 def write(journal: Journal, rebuilt: Rebuilt) -> None:

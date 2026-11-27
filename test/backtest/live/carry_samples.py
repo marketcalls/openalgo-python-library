@@ -146,10 +146,22 @@ def list_future(world: Any, symbol: str) -> None:
 
 
 def _future_trades(world: Any, start_ns: int, end_ns: int) -> None:
+    """The world's future trades a lot at `start_ns` and every 10 s to `end_ns`, at
+    `FUTURE_PRICE`, or at the price `world.future_price` gives for the instant when the
+    world has one (the crash sweep moves it)."""
     fake, symbol = world.fake, world.future
-    fake.trade(symbol, "NFO", FUTURE_PRICE, volume=FUTURE_LOT)
+    fake.trade(symbol, "NFO", _future_price(world), volume=FUTURE_LOT)
     for instant in range(start_ns + TRADE_EVERY_S * NS, end_ns, TRADE_EVERY_S * NS):
-        world.script.at(instant, lambda: fake.trade(symbol, "NFO", FUTURE_PRICE, volume=FUTURE_LOT))
+        world.script.at(
+            instant, lambda: fake.trade(symbol, "NFO", _future_price(world), volume=FUTURE_LOT)
+        )
+
+
+def _future_price(world: Any) -> float:
+    """The world's future's price now: `world.future_price`'s, read at the trade, when the
+    world has one, else `FUTURE_PRICE`."""
+    priced = getattr(world, "future_price", None)
+    return FUTURE_PRICE if priced is None else priced(world.fake.clock.now())
 
 
 def flat_minutes(start_ns: int, end_ns: int, price: float = 500.0) -> list[tuple]:

@@ -29,7 +29,9 @@ holds, and an MIS journal position the broker does not hold that no trade of ano
 explains, refuse the start (LiveError naming them and what to do; nothing has been sent).
 A CNC or NRML leg saved today counts the fills of its GTTs' children the journal binds
 after the save, and its fall toward a GTT the start found fired or gone resumes it; any
-other fall of it is a mismatch that locks its entries, never a refusal (`_restart_fired`).
+other fall of a leg whose stop is a GTT is a mismatch that locks its entries, never a
+refusal, while one under `positional_stops="rearm_daily"` the books show flat is refused as
+an MIS leg is (`_restart_fired`).
 An instrument several strategies share is judged as one, the sum of its members' journal
 positions against the broker's net (`_restart_groups`, 18-multi-strategy 4.10). A resumed
 leg whose saved stop does not work in the order book is an ERROR alert now
@@ -306,7 +308,7 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
     if found.moves is not None:
         judged = carried_verdict(units, broker, judged, found.moves)
     elif found.fired is not None:
-        judged = fired_verdict(units, broker, judged, found.fired)
+        judged = fired_verdict(units, broker, judged, found.fired, stop_gtt=each.stop_gtt)
     verdict, kind = judged
     start = LegStart(found.saved, units, broker, leg, verdict, kind)
     if verdict is RestartKind.UNKNOWN_POSITION:

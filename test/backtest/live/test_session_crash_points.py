@@ -121,7 +121,8 @@ def test_a_crash_after_the_entrys_place_reached_the_broker_refuses_the_next_day_
     # neither Monday's last save nor the journal's updates hold (the entry's answer was
     # lost) and which the trade book of the day cannot tie to the entry. It is refused as
     # unit N5c decided for an opening order that worked at a crash (the lead's ruling D5),
-    # naming what to do; no stop GTT is placed for units that may be the user's own.
+    # naming what to do and that the units have no stop at the broker; no stop GTT is
+    # placed for units that may be the user's own.
     world = world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history)
     crashing(monkeypatch)
     end_after(monkeypatch, "placeorder", "BUY")
@@ -140,7 +141,8 @@ def test_a_crash_after_the_entrys_place_reached_the_broker_refuses_the_next_day_
         "-1-CncKept-o1 (BUY 10 SBIN) still worked when its session of 2026-11-16 stopped "
         "without its day-close record, and the books show 10 units where its last save and "
         "the journal's updates hold 0: the start cannot tell what that order filled after the "
-        "stop from units of your own"
+        "stop from units of your own; 10 SBIN NSE held with no stop at the broker: place a "
+        "stop or close them: check the position and its GTTs in OpenAlgo"
     ) in failure
     assert [
         c for c in calls(world, "placeorder", "placegttorder") if c.ts_ns >= on(DAY2, 9, 0)

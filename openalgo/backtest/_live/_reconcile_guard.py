@@ -72,7 +72,7 @@ from typing import Any
 
 from ._gtt_types import GttRequest
 from ._order_state import ENTRY_PURPOSES
-from ._reconcile_guard_gtt import gtt_holds, gtt_takes_away
+from ._reconcile_guard_gtt import bind_only, gtt_holds, gtt_takes_away
 from ._reconcile_guard_held import HeldRequests
 from ._reconcile_rules import exit_room, reduces
 from ._session_exits import EXIT_PURPOSES
@@ -155,13 +155,18 @@ class ExitGuard(HeldRequests):
             self._release(name)
 
     def admit(self, requests: Sequence[Any]) -> list[Any]:
-        """`requests` but those the guard holds (module docstring), in order."""
+        """`requests` but those the guard holds (module docstring), in order; for a held
+        place of a stop GTT under way since before a restart, its copy that only binds what
+        the broker holds (`_reconcile_guard_gtt.bind_only`) before the end."""
         admitted = []
         for request in requests:
-            if self._holds(request):
-                self._hold(request)
-            else:
+            if not self._holds(request):
                 admitted.append(request)
+                continue
+            self._hold(request)
+            probe = bind_only(request)
+            if probe is not None and not self._ended:
+                admitted.append(probe)
         return admitted
 
     def end(self) -> None:

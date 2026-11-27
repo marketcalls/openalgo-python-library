@@ -30,8 +30,8 @@ MARGIN_WARNING = (
     "CncWhenFlat: its BUY order o{order} of 10 SBIN NSE was refused before it was sent: the "
     "margin the order needed was more than the free cash of its capital of Rs 1,000.00; "
     "raise capital, lower the size, or set size_caps, for example size_caps = "
-    "bt.size.caps(leverage=1) for a position of at most 1x the equity. Later refusals of the "
-    "day are logged only"
+    "bt.size.caps(leverage=1) for a position of at most 1x the equity. Later refusals of "
+    "this start are logged only"
 )
 
 

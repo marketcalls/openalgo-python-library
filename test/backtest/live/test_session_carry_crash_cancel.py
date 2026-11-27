@@ -81,6 +81,10 @@ def test_a_crash_before_a_replaces_cancel_reached_the_broker_locks_entries_the_n
     world = carried_world(
         make_fake_openalgo, monkeypatch, tmp_path, CncKeptTrail, history=history, analyzer=analyzer
     )
+    if not history:
+        # The sandbox's GTT book lists active GTTs only too, as one OpenAlgo server's
+        # sandbox was seen to on 2026-11-27.
+        world.fake.sandbox_gtt_book_active_only()
     tuesday_until_the_cancel_crashes(world, monkeypatch, reached=False)
 
     outcome = world.run(CncKeptTrail)
@@ -99,11 +103,12 @@ def test_a_crash_before_a_replaces_cancel_reached_the_broker_locks_entries_the_n
 def test_a_crash_after_a_replaces_cancel_reached_the_broker_protects_the_leg_once_it_is_told(
     make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
 ):
-    # The cancel reached the broker. Where the GTT book shows it cancelled (history rows,
-    # and the sandbox's book), it ended without firing: the start's follower ends it and the
+    # The cancel reached the broker. Where the GTT book shows it cancelled (history rows),
+    # it ended without firing: the start's follower ends it and the
     # engine protects the leg again (3.4); the day's candles stand at 500.00, on the trailed
     # stop, so it exits at market flagged stop_crossed rather than place a GTT the broker
-    # would fire at once. A broker's book of active GTTs only shows it gone: the save's
+    # would fire at once. A book of active GTTs only (the broker's, or the sandbox's as seen
+    # on 2026-11-27) shows it gone: the save's
     # settled read, which the journal shows it resting at (the lead's ruling N5d-1), finds
     # the leg's 10 units unchanged once no child is found (60 s), so it ended without
     # firing, and the leg gets one stop GTT at its trailed 500.00, SBIN trading at 503.00 by
@@ -111,13 +116,17 @@ def test_a_crash_after_a_replaces_cancel_reached_the_broker_protects_the_leg_onc
     world = carried_world(
         make_fake_openalgo, monkeypatch, tmp_path, CncKeptTrail, history=history, analyzer=analyzer
     )
+    if not history:
+        # The sandbox's GTT book lists active GTTs only too, as one OpenAlgo server's
+        # sandbox was seen to on 2026-11-27.
+        world.fake.sandbox_gtt_book_active_only()
     tuesday_until_the_cancel_crashes(world, monkeypatch, reached=True)
 
     outcome = world.run(CncKeptTrail)
 
     assert outcome.stopped_by == "ctrl_c"
     later = [c for c in calls(world, *SENDS) if c.ts_ns >= DAY3_START]
-    if history or analyzer:
+    if history:
         assert [(c.what, c.detail["request"]["action"]) for c in later] == [("placeorder", "SELL")]
         (sold,) = [f for f in outcome.fills if f.action == "SELL"]
         assert (sold.units, "stop_crossed" in sold.flags) == (10, True)
