@@ -205,7 +205,8 @@ def _not_continued(held: Unrecorded, done: Rebuilt, books: BookReads) -> str:
     the books show the leg other than the record holds it (its fills after the stop cannot
     be told from units of the user's own), or loose GTTs (neither bound by the record nor
     fired before the session stopped, `Rebuilt.fired`)."""
-    loose = [gtt for gtt in held.gtts if gtt.seq not in done.bound and gtt.seq not in done.fired]
+    ended = {*done.bound, *done.fired, *done.fell}
+    loose = [gtt for gtt in held.gtts if gtt.seq not in ended]
     if loose:
         return _loose_words(loose)
     if not done.opening:

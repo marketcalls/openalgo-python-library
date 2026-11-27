@@ -41,8 +41,21 @@ UNITS, ENTRY, STOP = 10, 500.0, 497.0
 #: NSE's 09:15 open, Monday.
 OPEN = ist(9, 15)
 
+#: The design's sentence for rearm_daily (20-positional-live 6), written out.
+SENTENCE = (
+    "Positions held overnight have no stop at the broker from the close until your next "
+    "start; start bt.live before the open on every trading day you hold a position."
+)
+
 _MINUTE_NS = 60 * NS
 _NO_BARS = (np.array([], dtype=np.int64), *(np.array([], dtype=np.float64) for _ in range(5)))
+
+
+def named_sentence(name: str, leg: str = "SBIN NSE CNC") -> str:
+    """The start's warning of a session whose strategy `name` holds `leg` (symbol,
+    exchange, product) under rearm_daily: the design's sentence after the strategy it is
+    about (the lead's ruling N5d-4 (a))."""
+    return f'{name} ({leg}), positional_stops="rearm_daily": {SENTENCE}'
 
 
 class RearmHold(CncHold):
@@ -142,10 +155,12 @@ __all__ = [
     "ENTRY",
     "FRIDAY",
     "OPEN",
+    "SENTENCE",
     "START",
     "STOP",
     "UNITS",
     "RearmHold",
     "carry_into",
+    "named_sentence",
     "rearm_world",
 ]

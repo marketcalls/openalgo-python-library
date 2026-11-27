@@ -47,7 +47,8 @@ from typing import Any
 
 from .._messages import not_supported
 from .._products import MIS
-from .._risk_settings import rupees_amount
+from .._risk_settings import GTT_STOPS, rupees_amount
+from .._settings import _product as product_of
 from .._strategy_args import (
     MANDATORY,
     account_trade_cap,
@@ -286,6 +287,22 @@ def _orders_per_second(value: Any) -> int:
     return value
 
 
+def _mis_left_out(stops: Any, strategies: Sequence[type[Strategy]]) -> Any:
+    """`positional_stops` with each MIS strategy a dict leaves out given the default: an
+    MIS position has no overnight stop to choose, so a dict need name only the CNC and NRML
+    strategies, as a value given for an MIS strategy has no effect (the lead's ruling
+    N5d-8 (c)). Anything else unchanged."""
+    if not isinstance(stops, Mapping):
+        return stops
+    left_out = {
+        strategy.__name__: GTT_STOPS
+        for strategy in strategies
+        if strategy.__name__ not in stops
+        and product_of(strategy, None, strategy.interval, strategy.exchange) == MIS
+    }
+    return {**stops, **left_out}
+
+
 def _given(settings: Mapping[str, Any]) -> dict[str, Any]:
     """The settings the call gave: those not left at `bt.backtest`'s default."""
     return {name: value for name, value in settings.items() if value is not BACKTEST_DEFAULT}
@@ -356,7 +373,7 @@ def live_arguments(
         "max_positions": max_positions,
         "drawdown_halt": drawdown_halt,
         "cooldown": cooldown,
-        "positional_stops": positional_stops,
+        "positional_stops": _mis_left_out(positional_stops, strategies),
     }
     return LiveArguments(
         strategies=strategies,

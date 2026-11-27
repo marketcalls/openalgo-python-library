@@ -56,15 +56,19 @@ from .._market import market_settings
 from .._series import ist_time
 from ..calendar import Calendar
 from ..errors import ConfigError, LiveError
+from ._carry_books import BookReads
+from ._carry_fired import fired_by_fall
 from ._carry_rebuild_gtts import GttContext, NamedWords, apply, unsent
 from ._carry_rebuild_record import add_record_parts
 from ._carry_start import BINDINGS_KEY
 from ._fill_ledger import FillLedger
+from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED
 from ._journal_gtt_rows import GttState
 from ._order_state import ENTRY_PURPOSES
 from ._plan_catch_up import INSTRUMENT
 from ._plan_engine import session_engine
 from ._plan_setup import with_facts
+from ._preflight_carry import missed_days
 from ._preflight_plan import InstrumentFacts
 from ._session_restore_gtts import journal_rows
 from ._session_saved import KERNEL_INSTRUMENTS_KEY, Saved, read_saved
@@ -78,6 +82,12 @@ FIRED_BEFORE_STOP = (
     "fired before the session stopped: the day-close record rebuilt after the stop carries "
     "the position without it"
 )
+#: The journal's note of a stop GTT whose fire by the leg's fall the rebuild applied
+#: (`_carry_rebuild_gtts`, the lead's ruling N5d-1), as `write` ends it.
+FELL_AFTER_SAVE = (
+    "fired after the last save, its child not recorded: the day-close record rebuilt after "
+    "the stop records its units at its limit, flagged price_unverified"
+)
 
 
 @dataclass(frozen=True)
@@ -89,7 +99,8 @@ class Rebuilt:
     `self.state` and version id, the words of each order that opens or adds and still
     worked when the session stopped (`opening`: it may have filled after the stop, which
     the journal cannot tell), and the journal's GTTs (their `seq`) that fired before the
-    session stopped (`fired`): the record leaves them out, and `write` ends them."""
+    session stopped (`fired`): the record leaves them out, and `write` ends them, as it
+    ends those whose fire by the leg's fall after the save the rebuild applied (`fell`)."""
 
     name: str
     day: dt.date
@@ -102,6 +113,7 @@ class Rebuilt:
     version_id: str = ""
     opening: tuple[str, ...] = ()
     fired: tuple[int, ...] = ()
+    fell: tuple[int, ...] = ()
 
     @property
     def units(self) -> int:
@@ -135,12 +147,19 @@ class _Orders:
 
 
 def rebuild(
-    journal: Journal, spec: Any, day: dt.date, today: dt.date, calendar: Calendar
+    journal: Journal,
+    spec: Any,
+    day: dt.date,
+    today: dt.date,
+    calendar: Calendar,
+    books: BookReads | None = None,
 ) -> Rebuilt:
     """Rebuild strategy `spec`'s (a `_plan_strategies.StrategySpec`) session of `day`, which
     stopped without its day-close record, for the start of `today`, from what `journal`
-    holds (module docstring); `write` writes its record. Raises LiveError for what is
-    refused, and JournalError when the journal cannot be read."""
+    holds (module docstring), with the start's reads of the broker's `books` (None: none
+    read), by which a stop GTT that fired after the save with its child not recorded is
+    applied (`_carry_rebuild_gtts`); `write` writes its record. Raises LiveError for what
+    is refused, and JournalError when the journal cannot be read."""
     name = spec.name
     found = journal.rms_saved(name, day=day)
     if found is None:
@@ -159,7 +178,11 @@ def rebuild(
     pairs = _restore(engine, saved, days, unsent(views, rows), name)
     tick = float(instruments[INSTRUMENT]["tick_size"])
     orders = _orders(engine, saved, pairs, journal, day, tick)
-    gtts = apply(engine, views, rows, GttContext(journal, tick, orders.handled))
+    fell = fired_by_fall(name, day, rows.values(), books, journal)
+    missed = missed_days(spec.exchange, day, today, calendar)
+    flags = (PRICE_UNVERIFIED, MISSED_DAY) if missed else (PRICE_UNVERIFIED,)
+    context = GttContext(journal, tick, orders.handled, fell, flags, found.saved_ns)
+    gtts = apply(engine, views, rows, context)
     if gtts.unaccounted:
         raise LiveError(
             f"{name}: its session of {day} stopped without its day-close record, and what "
@@ -185,6 +208,7 @@ def rebuild(
         version_id=versions[-1].version_id if versions else spec.version.version_id,
         opening=opening,
         fired=tuple(gtts.fired),
+        fell=tuple(gtts.fell),
     )
     carried[REBUILT_KEY] = {
         "stopped_ns": rebuilt.stopped_ns,
@@ -210,6 +234,8 @@ def write(journal: Journal, rebuilt: Rebuilt) -> None:
     )
     for seq in rebuilt.fired:
         journal.set_gtt_state(seq, GttState.FIRED, note=FIRED_BEFORE_STOP)
+    for seq in rebuilt.fell:
+        journal.set_gtt_state(seq, GttState.FIRED, note=FELL_AFTER_SAVE)
 
 
 def _opening(saved: Saved, pairs: Mapping[int, int], working: set[int]) -> tuple[str, ...]:

@@ -166,7 +166,7 @@ def close_session(
         day_warnings = (*session.control.summary_lines, *warn_at_close(session))
         unprotected_s = session.stops.windows.seconds(session.now())
         if journal_works:
-            _save_day(session, unprotected_s, named.legs.new_mismatches)
+            _save_day(session, unprotected_s, named.legs.new_mismatches, stopped_by)
         parts.worker.close()
         # Read while each kernel session runs: a finished one counts its timers no more.
         timers = {t.name: tuple(t.part.context.timers.warnings()) for t in session.traders}
@@ -323,6 +323,7 @@ def _summary(
         strategies=tuple(t.name for t in session.traders),
         closed_trades=traded.closed_trades,
         gross_pnl=traded.gross_pnl,
+        open_pnl=traded.open_pnl,
         charges=traded.charges,
         slippage=traded.summary_slippage,
         slippage_not_compared=traded.slippage_not_compared,
@@ -345,13 +346,14 @@ def _summary(
     )
 
 
-def _save_day(session: Session, unprotected_s: float, named: int) -> None:
+def _save_day(session: Session, unprotected_s: float, named: int, stopped_by: str) -> None:
     """Save to journal L what a restart of the day needs, as the loop's step F does, now
     that the final fills are in: each running strategy's state with its figures, and its
     `self.state` when it changed; then the session's counts with what the close adds,
-    `named` mismatches and `unprotected_s` seconds unprotected. A save the journal cannot
-    take is a warning of the result: the close goes on, since what is open matters more
-    than what is saved."""
+    `named` mismatches and `unprotected_s` seconds unprotected, and how this start ended,
+    `stopped_by` (a restart of the day names it: `_session_restore.restart_lines`). A save
+    the journal cannot take is a warning of the result: the close goes on, since what is
+    open matters more than what is saved."""
     for trader in session.traders:
         try:
             save(session, trader)
@@ -365,7 +367,7 @@ def _save_day(session: Session, unprotected_s: float, named: int) -> None:
         except JournalError as error:
             session.warn(f"{trader.name}: self.state not saved at the close: {error}")
     try:
-        save_session(session, unprotected_s=unprotected_s, named=named)
+        save_session(session, unprotected_s=unprotected_s, named=named, stopped_by=stopped_by)
     except JournalError as error:
         session.warn(f"the session's counts of the day were not saved at the close: {error}")
 
@@ -374,8 +376,8 @@ def _stop_engine(trader: Trader, carry: Any = None) -> tuple[Any, tuple[float, f
     """Stop a kernel session where it stands, deliver its last events and call
     `on_stop` (unless the strategy failed), then `carry(trader)` writes its day-close
     record, if any (`_session_carry`, before `finish`, after which the kernel gives no
-    carried state); its `finish()` tables, and its (gross P&L, modelled charges) in
-    rupees."""
+    carried state); its `finish()` tables, and its (gross P&L, modelled charges, the open
+    positions' marked P&L) in rupees."""
     engine, part = trader.engine, trader.part
     _equity, _cash, realized, unrealized, costs, _margin = call(engine.account)
     if not trader.finished:
@@ -393,7 +395,7 @@ def _stop_engine(trader: Trader, carry: Any = None) -> tuple[Any, tuple[float, f
         logger.info("%s stopped where it stood", trader.name)
     if carry is not None:
         carry(trader)
-    return call(engine.finish), (realized + unrealized, costs)
+    return call(engine.finish), (realized + unrealized, costs, unrealized)
 
 
 __all__ = ["SessionOutcome", "close_session"]

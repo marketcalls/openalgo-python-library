@@ -179,6 +179,25 @@ def gtt_trigger_id(trader: Any) -> str:
     return _trigger_id(trader, named[-1]) if named else ""
 
 
+def resting_order_words(trader: Any, kernel_order: int) -> str | None:
+    """The line naming `trader`'s strategy GTT order resting as kernel order
+    `kernel_order` (a `validity="gtt"` entry) that a safe stop cancels with the entries
+    (the lead's ruling N5d-8 (b)), or None when that order rests as no GTT."""
+    if not overnight(trader):
+        return None
+    gtts = call(trader.engine.gtts, INSTRUMENT, trader.product)
+    for gtt in gtts:
+        if gtt["purpose"] != "stop" and gtt.get("order_id") == kernel_order:
+            trigger_id = _trigger_id(trader, gtt)
+            named = f"GTT order {trigger_id}" if trigger_id else "GTT order"
+            return (
+                f"{trader.name}: the stop cancels its {named} ({gtt['side']} "
+                f"{round(gtt['quantity_units'])} {trader.symbol} {trader.exchange}, trigger "
+                f"{float(gtt['trigger_price']):.2f}), which rested at the broker as an entry"
+            )
+    return None
+
+
 def _trigger_id(trader: Any, gtt: dict[str, Any]) -> str:
     known = None if trader.gtts is None else trader.gtts.gtt(int(gtt["gtt_id"]))
     return "" if known is None else known.trigger_id
@@ -206,5 +225,6 @@ __all__ = [
     "overnight",
     "stop_gtt",
     "resting_gtts",
+    "resting_order_words",
     "stop_gtts",
 ]

@@ -100,6 +100,13 @@ RESTORE_CATCH_UP_EVERY_S = 1.0
 SQUARE_OFF = "square_off"
 #: Why a restored order that never reached the broker ends.
 NOT_SENT = "not sent before the restart"
+#: How the restart line says a start ended, by its close's `stopped_by`.
+ENDED_WORDS = {
+    "ctrl_c": "was stopped by Ctrl+C",
+    "session_end": "ended at the session's end",
+    "mode_breach": "was stopped by a change of OpenAlgo's analyzer switch",
+    "error": "stopped on an error",
+}
 
 
 def restore(session: Any, restart: Restart, sleep: Sleep) -> None:
@@ -322,12 +329,12 @@ def _covered(session: Any, trader: Trader) -> bool:
 
 
 def restart_lines(session: Any) -> list[str]:
-    """The banner's lines of a restart (3.1 step 13): the start's number, and each resumed
-    leg with its stop."""
+    """The banner's lines of a restart (3.1 step 13): the start's number with how the
+    start before it ended (`previous_end`), and each resumed leg with its stop."""
     starts = session.parts.journal_session.starts
     if starts <= 1:
         return []
-    lines = [f"Restarted: start {starts} of the day"]
+    lines = [f"Restarted: start {starts} of the day; {previous_end(session, starts)}"]
     for trader in session.traders:
         units = trader.open_units()
         if units != 0:
@@ -336,6 +343,21 @@ def restart_lines(session: Any) -> list[str]:
                 f"{stop_words(session.stops, trader)}"
             )
     return lines
+
+
+def previous_end(session: Any, starts: int) -> str:
+    """How start `starts - 1` of the day ended, in the restart line's words (the lead's
+    ruling N5d-4 (c)): by the verdict its close noted (`_session_figures.ENDED_KEY`), or,
+    with none noted for it, ended without its safe stop: a close that never ran writes
+    nothing, so the process ended before it (or the start was refused before it traded)."""
+    before = starts - 1
+    ended = session.figures.ended
+    if ended is None or ended[0] != before:
+        return (
+            f"start {before} ended without its safe stop: no stop or close was recorded "
+            "(the process ended, or the start was refused before it traded)"
+        )
+    return f"start {before} {ENDED_WORDS.get(ended[1], f'ended ({ended[1]})')}"
 
 
 __all__ = [

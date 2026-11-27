@@ -34,6 +34,7 @@ from crash_samples import GTT_CALLS, SENDS, crashed_world, rebuilt_line
 from daily_samples import UNITS, close_of, daily_world, open_of
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES, calls, gtt_world, gtts
+from rearm_samples import named_sentence
 from restart_samples import Crash, crash_at, crashing, run_to_crash
 from session_samples import NS, StopFlag, alerts, ist
 from stops_samples import STOP_POINTS
@@ -292,7 +293,7 @@ def test_a_crashed_rearm_daily_leg_gets_its_day_stop_at_the_next_open_with_both_
     assert float(later[0].detail["request"]["trigger_price"]) == 497.0
     assert later[0].ts_ns >= on(DAY2, 9, 15)
     assert world.fake.gtts(world.fake.mode) == []
-    assert f"Warning: {SENTENCE}" in world.lines
+    assert f"Warning: {named_sentence('CncKept')}" in world.lines
     assert rebuilt_line("CncKept", DAY1, "14:45:01", "14:45:01", 0) in world.lines
     assert any(
         SENTENCE in text or "no stop at the broker" in text for text in alerts(caplog, "warn")

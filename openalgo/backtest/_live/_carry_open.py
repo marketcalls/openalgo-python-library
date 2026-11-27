@@ -24,7 +24,7 @@ import pathlib
 from typing import Any
 
 from ..calendar import default_calendar
-from ._carry_books import read_books
+from ._carry_books import BookReads, read_books
 from ._carry_contracts import settle_expired
 from ._carry_rebuild import Rebuilt, rebuild
 from ._carry_start import (
@@ -66,7 +66,8 @@ def open_carry(
         held = unrecorded(journal, names, spec.day, carry, resumed=resumed)
         if held:
             books = read_books(client, [leg for each in held for leg in each.legs])
-            carry, refusals, done = judge(held, books, journal, carry, _rebuild(journal, spec))
+            rebuild_one = _rebuild(journal, spec, books)
+            carry, refusals, done = judge(held, books, journal, carry, rebuild_one)
             if done:
                 carry = _read_again(journal, spec, carry, done)
         carry = set_aside(carry, held, resumed=resumed)
@@ -83,13 +84,14 @@ def open_carry(
     return carry
 
 
-def _rebuild(journal: Journal, spec: Any) -> Any:
-    """The rebuild of a strategy of `spec` (`_carry_rebuild.rebuild`) for the judgement."""
+def _rebuild(journal: Journal, spec: Any, books: BookReads) -> Any:
+    """The rebuild of a strategy of `spec` (`_carry_rebuild.rebuild`) for the judgement,
+    with the start's reads of the broker's `books`."""
     by_name = {each.name: each for each in spec.strategies}
     calendar = default_calendar()
 
     def rebuild_one(held: Unrecorded, day: dt.date) -> Rebuilt:
-        return rebuild(journal, by_name[held.name], day, spec.day, calendar)
+        return rebuild(journal, by_name[held.name], day, spec.day, calendar, books)
 
     return rebuild_one
 

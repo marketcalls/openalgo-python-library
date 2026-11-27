@@ -41,6 +41,16 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
 - Resting or waiting, gone from the GTT book after the save with its child not found (the
   journal's triggered): nothing, carried resting, and this start's follower judges it, as a
   record's.
+- A stop GTT the start's books show fired by the leg's fall (the lead's ruling N5d-1,
+  `_carry_fired.fired_by_fall`: gone or triggered in the GTT book, or triggered in the
+  journal, the leg fallen by exactly its units from the save's settled reference) with no
+  child the journal binds, at the broker or fired before the save (Triggered with its
+  child unbound, the crash in the minute after it fired): its child's fill of its units at
+  its limit, flagged `price_unverified` (and `missed_day` when trading days were missed
+  since), applied before either rule above, so the record carries the leg as the fire
+  left it and its writing ends the journal's GTT. Without the fall, those rules stand:
+  any other fall is a reconciliation mismatch at the start, entries locked and nothing
+  exited.
 - Resting or waiting, ended outside the session: `apply_gtt_ended` (expired, rejected) or
   `apply_gtt_cancelled`.
 - Anything else is not accounted for: the start is refused.
@@ -88,7 +98,9 @@ class GttsApplied:
     with their child not recorded (module docstring), which the record leaves out and its
     writing ends, and the words of each strategy GTT order's child bound with no word of
     its fills, an opening order still working when the session stopped (the lead's ruling
-    N5d-5, a crash-point sweep's finding: `_carry_rebuild.Rebuilt.opening`)."""
+    N5d-5, a crash-point sweep's finding: `_carry_rebuild.Rebuilt.opening`), and the
+    journal's stop GTTs whose fire by the leg's fall it applied (`fell`), which the
+    record's writing ends too."""
 
     applied: int = 0
     left: list[str] = field(default_factory=list)
@@ -96,6 +108,7 @@ class GttsApplied:
     latest_ns: int = 0
     fired: list[int] = field(default_factory=list)
     opening: list[str] = field(default_factory=list)
+    fell: list[int] = field(default_factory=list)
 
 
 class _Step(enum.Enum):
@@ -110,12 +123,18 @@ class _Step(enum.Enum):
 @dataclass(frozen=True)
 class GttContext:
     """What `apply` reads besides the kernel: the `journal` (handle of the session's
-    ledger), the instrument's `tick` (rupees, which prices a child's fills) and the kernel
-    orders the rebuild's order step gave their fills already (`handled`)."""
+    ledger), the instrument's `tick` (rupees, which prices a child's fills), the kernel
+    orders the rebuild's order step gave their fills already (`handled`), the journal's
+    stop GTTs the start's books show fired by the leg's fall (`fell`,
+    `_carry_fired.fired_by_fall`), the flags of such a fire's fill (`flags`) and the save's
+    time (`saved_ns`, UTC nanoseconds: no such fill is earlier)."""
 
     journal: Journal
     tick: float
     handled: Collection[int] = ()
+    fell: Collection[int] = ()
+    flags: tuple[str, ...] = (PRICE_UNVERIFIED,)
+    saved_ns: int = 0
 
 
 def unsent(views: Sequence[Mapping[str, Any]], rows: Mapping[int, GttBinding]) -> list[int]:
@@ -143,6 +162,8 @@ def apply(
         row = rows.get(int(view["gtt_id"]))
         if row is not None:
             done.latest_ns = max(done.latest_ns, row.changed_ns)
+        if row is not None and _fell(engine, view, row, context, done):
+            continue
         if view["state"] == "Triggered" and row is not None:
             if row.state is GttState.TRIGGERED:
                 # It fired before the save: the record leaves it out, and its writing ends it.
@@ -307,6 +328,39 @@ def _child_fills(
     result = ledger.apply(update)
     if result.increment is not None or result.ended is not None:
         done.applied += 1
+
+
+def _fell(
+    engine: Any, view: Mapping[str, Any], row: GttBinding, context: GttContext, done: GttsApplied
+) -> bool:
+    """Apply the fire of stop GTT `view` (the journal's `row`) that the start's books show
+    fired by the leg's fall with no child the journal binds (module docstring; the lead's
+    ruling N5d-1): its child's fill of its units at its limit, flagged `context.flags`.
+    False, applying nothing, for any other GTT."""
+    state = view["state"]
+    if row.seq not in context.fell or context.journal.gtt_child(row.seq) is not None:
+        return False
+    if state not in (*_AT_VENUE, "Triggered"):
+        return False
+    gtt_id = int(view["gtt_id"])
+    fired_ns = max(_state_ns(context.journal, row, _FIRED), context.saved_ns)
+    if state == "Requested":
+        call(engine.apply_gtt_placed, gtt_id)
+    child = view.get("child_order_id")
+    if state != "Triggered":
+        child = call(engine.apply_gtt_triggered, gtt_id, fired_ns)
+    if child is None or int(child) not in call(engine.working_orders):
+        return False
+    units, price = float(row.terms.quantity), row.terms.limit_price
+    call(engine.apply_fill, int(child), units, price, fired_ns, list(context.flags))
+    done.applied += 1
+    done.fell.append(row.seq)
+    done.left.append(
+        f"{_name(view, row)}: it fired after the last save with its child order not "
+        f"recorded, and the books show the leg fallen by its units: its {row.terms.quantity} "
+        f"units are recorded at its limit, {price:.2f}, flagged {', '.join(context.flags)}"
+    )
+    return True
 
 
 def _last_note(journal: Journal, row: GttBinding) -> str:

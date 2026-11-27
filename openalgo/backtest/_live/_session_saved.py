@@ -49,7 +49,7 @@ from ._fill_comparison import COMPARED, slippage_of, strategy_rows
 from ._kill_switch import ACCOUNT_LOSS, ACCOUNT_PROFIT
 from ._plan_catch_up import INSTRUMENT
 from ._session_exits import EXIT_FAILED_LOCK
-from ._session_figures import FIGURES, SESSION_KEY
+from ._session_figures import ENDED_KEY, FIGURES, SESSION_KEY
 from ._session_gtts import GTT_REFUSED_LOCK
 from ._session_news import RECONCILE_LOCK
 from ._session_trader import Trader
@@ -180,11 +180,21 @@ def save(session: Any, trader: Trader) -> None:
     session.parts.journal.put_rms_state(trader.name, saved, day=session.parts.spec.day)
 
 
-def save_session(session: Any, *, unprotected_s: float | None = None, named: int = 0) -> None:
+def save_session(
+    session: Any,
+    *,
+    unprotected_s: float | None = None,
+    named: int = 0,
+    stopped_by: str | None = None,
+) -> None:
     """Save `session`'s own counts of the day to journal L (module docstring), with the
-    close's `unprotected_s` and `named` mismatches (`DayFigures.session_counts`). Raises
-    JournalError when the journal cannot write them."""
+    close's `unprotected_s` and `named` mismatches (`DayFigures.session_counts`), and, at
+    the close, how this start ended (`stopped_by`, with its number: `ENDED_KEY`), which
+    every save before the close leaves out. Raises JournalError when the journal cannot
+    write them."""
     counts = session.figures.session_counts(session, unprotected_s=unprotected_s, named=named)
+    if stopped_by is not None:
+        counts[ENDED_KEY] = {"start": session.parts.journal_session.starts, "by": stopped_by}
     session.parts.journal.put_rms_state(SESSION_KEY, counts, day=session.parts.spec.day)
 
 

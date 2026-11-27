@@ -53,7 +53,7 @@ from ._session_candles import CandleKeeper
 from ._session_decisions import DecisionNotes
 from ._session_orders import TraderOrders
 from ._session_records import StrategyRecords
-from ._types import LOGGER_NAME, LiveBar, Now
+from ._types import LOGGER_NAME, AlertsLike, LiveBar, Now
 from ._venue_gtts import GttMap
 from .venue_map import VenueMap
 
@@ -105,7 +105,8 @@ class Trader(Bookkeeping, TraderOrders):
     event stream's writer, `decision` the decisions file's and `warn` keeps a warning of
     the session; `locked_entries` the order worker's record of the strategies whose
     entries are locked (`_locked_entries`); `gtts` its GTT map (`_venue_gtts`), which a
-    CNC or NRML strategy's GTT commands go through."""
+    CNC or NRML strategy's GTT commands go through; `alerts` the session's, which its
+    decisions' first refusal for margin is sent to (`_session_decisions`)."""
 
     def __init__(
         self,
@@ -120,6 +121,7 @@ class Trader(Bookkeeping, TraderOrders):
         warn: Callable[[str], None],
         locked_entries: LockedEntries,
         gtts: GttMap | None = None,
+        alerts: AlertsLike | None = None,
     ) -> None:
         self.part, self.venue, self.gtts = part, venue, gtts
         self.locked_entries, self._warn = locked_entries, warn
@@ -129,7 +131,7 @@ class Trader(Bookkeeping, TraderOrders):
         self._now, self._event = now, event
         self._opens = [opened for opened, _ in part.slices]
         self.candles = CandleKeeper(part, event=event)
-        self.notes = DecisionNotes(self.name, part, decision)
+        self.notes = DecisionNotes(self.name, part, decision, alerts)
         self.first_live: int | None = None
         self.decide_from_ns: int | None = None
         self._seed: int | None = None

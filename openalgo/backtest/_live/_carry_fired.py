@@ -13,14 +13,15 @@ session is rebuilt and continued as from a record, and the GTT is followed as a 
 is (a fire on a day no session ran is recorded at the child's limit, flagged
 `price_unverified` and `missed_day`). With no such reference the books cannot tell a GTT
 that fired from one cancelled by hand, and N5a's rule stands: what the books show closed
-was settled by hand.
+was settled by hand. The rebuild applies the fire of each such GTT whose child no journal
+binds (`fired_by_fall`, the lead's ruling N5d-1: `_carry_rebuild_gtts`).
 
 Quantities are signed whole units. Run by the main thread at the start.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ._carry_books import BookReads, books_of
@@ -38,23 +39,39 @@ def may_have_fired(held: Any, books: BookReads, journal: Journal) -> bool:
     fired by `books` (a `_carry_books.BookReads`), against the save's reference read
     through `journal` (module docstring). Raises JournalError when the journal cannot be
     read."""
-    read = (books.gttbook, books.positionbook, books.orderbook, books.tradebook)
-    if held.save_day is None or any(book is None for book in read):
+    if held.save_day is None:
         return False
+    return bool(fired_by_fall(held.name, held.save_day, held.gtts, books, journal))
+
+
+def fired_by_fall(
+    name: str, save_day: Any, gtts: Iterable[Any], books: BookReads | None, journal: Journal
+) -> frozenset[int]:
+    """The journal's stop GTTs of `gtts` (their `seq`) that may have fired by `books`
+    (module docstring): gone or triggered in the GTT book, the leg moved by exactly the
+    GTT's units on its side from strategy `name`'s save of `save_day`'s settled reference.
+    None of them with no books or with any of them unread. Raises JournalError when the
+    journal cannot be read."""
+    if books is None:
+        return frozenset()
+    read = (books.gttbook, books.positionbook, books.orderbook, books.tradebook)
+    if any(book is None for book in read):
+        return frozenset()
     rows = gtt_rows(books.gttbook)
-    saved = journal.rms_state(held.name, day=held.save_day) or {}
+    saved = journal.rms_state(name, day=save_day) or {}
     references = saved.get(REFERENCES_KEY) or []
     if rows is None or len(references) != 1 or not references[0].get("settled"):
-        return False
+        return frozenset()
     reference = references[0]
-    for gtt in held.gtts:
+    fired = set()
+    for gtt in gtts:
         if gtt.purpose is not Purpose.STOP or gtt.trigger_id is None:
             continue
         if seen_of(rows, gtt.trigger_id) not in _MAY_HAVE_FIRED:
             continue
         if _moved_by(gtt, reference, books):
-            return True
-    return False
+            fired.add(gtt.seq)
+    return frozenset(fired)
 
 
 def _moved_by(gtt: Any, reference: Mapping[str, Any], books: BookReads) -> bool:
@@ -70,4 +87,4 @@ def _moved_by(gtt: Any, reference: Mapping[str, Any], books: BookReads) -> bool:
     return found.units == int(reference["units"]) + signed
 
 
-__all__ = ["may_have_fired"]
+__all__ = ["fired_by_fall", "may_have_fired"]

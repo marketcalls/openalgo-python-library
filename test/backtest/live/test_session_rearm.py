@@ -23,7 +23,7 @@ from expiry_samples import ist as ist_on
 from fake_openalgo import BROKER
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import MODES, CncHold, calls, gtt_world
-from rearm_samples import OPEN, RearmHold, rearm_world
+from rearm_samples import OPEN, RearmHold, named_sentence, rearm_world
 from restart_samples import restart
 from session_samples import alerts, ist
 from test_session_expiry import FutureHold, OptionHold
@@ -118,7 +118,7 @@ def test_a_carried_legs_day_stop_waits_for_the_open_and_is_placed_there(
 
     world.run(RearmHold, **REARM)
 
-    assert f"Warning: {SENTENCE}" in world.lines
+    assert f"Warning: {named_sentence('RearmHold')}" in world.lines
     assert f"Warning: {WAITS}" in world.lines
     # The day stop goes as the session reaches the open: an SL-M of the 10 units at 497.00.
     (stop,) = world.orders()
@@ -198,7 +198,7 @@ def test_the_close_warns_of_each_carried_leg_without_a_stop_until_the_next_start
     ) in alerts(caplog, "session")
     assert outcome.stopped_by == "session_end"
     result = session_result(outcome)
-    assert {SENTENCE, line} <= set(result.warnings)
+    assert {named_sentence("CncHold"), line} <= set(result.warnings)
     assert f"Warning     : {line}" in result.summary_text().splitlines()
     assert (
         "CncHold SBIN NSE 10 units: no stop at the broker until your next start, which places "

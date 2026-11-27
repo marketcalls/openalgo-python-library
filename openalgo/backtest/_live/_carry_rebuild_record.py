@@ -6,10 +6,11 @@ lead's ruling N5c-2), split from it so each module keeps one job.
   it still holds (settled, no order of the session working when it stopped, the units the
   leg's, and nothing of the day's orders filled after the read). With none, a stop GTT
   gone from the next start's book is a mismatch, as for any record without one.
-- **Each carried GTT that reference confirms**: the journal shows a read of the GTT book
-  found it resting on the terms it kept since before the reference's read, so it had not
-  fired then. The others are named not confirmed (`NOT_CONFIRMED`: no close read was
-  made, so the start's first read of the GTT book judges them).
+- **Each carried GTT that reference confirms**: the journal's state history shows a read
+  of the GTT book found it resting at the reference's read, so it had not fired then (the
+  lead's ruling N5d-1: its current state, triggered once the session found it gone after
+  the read, is not asked). The others are named not confirmed (`NOT_CONFIRMED`: no close
+  read was made, so the start's first read of the GTT book judges them).
 - **The journal's GTT each carried GTT is bound to**, by kernel id (`BINDINGS_KEY`).
 
 Times are UTC nanoseconds, quantities whole units. Run by the main thread at the start.
@@ -47,7 +48,7 @@ def add_record_parts(
     reference = _reference(saved_state, carried, journal, day, working)
     gtts = [int(gtt["gtt"]) for gtt in carried.get("gtts", []) if int(gtt["gtt"]) in rows]
     read_ns = int(reference[0]["read_ns"]) if reference else None
-    confirmed = [gtt for gtt in gtts if _confirmed(rows[gtt], read_ns)]
+    confirmed = [gtt for gtt in gtts if _confirmed(rows[gtt], read_ns, journal)]
     carried[REFERENCES_KEY] = reference
     carried[CONFIRMED_KEY] = confirmed
     carried[UNCONFIRMED_KEY] = [
@@ -93,13 +94,17 @@ def _filled_after(words: Sequence[Any], read_ns: int) -> bool:
     return max((w.filled_quantity for w in words), default=0) > before
 
 
-def _confirmed(row: GttBinding, read_ns: int | None) -> bool:
+def _confirmed(row: GttBinding, read_ns: int | None, journal: Journal) -> bool:
     """Whether the leg's reference read at `read_ns` (None for none) confirms the GTT the
-    journal's `row` is: a read of the GTT book showed it resting (ACTIVE) on terms it kept
-    from before the reference's read, so it had not fired by then (the reference's units
-    hold the leg's, which a fire would have lowered)."""
-    resting = row.state is GttState.ACTIVE and row.trigger_id is not None
-    return read_ns is not None and resting and row.changed_ns <= read_ns
+    journal's `row` is: by its state history, its latest state at or before that read was
+    ACTIVE (a read of the GTT book showed it resting), so it had not fired by then (the
+    reference's units hold the leg's, which a fire would have lowered). Its current row is
+    not asked: one the session found gone after the read (TRIGGERED) rested at it all the
+    same (the lead's ruling N5d-1). Raises JournalError when the journal cannot be read."""
+    if read_ns is None or row.trigger_id is None:
+        return False
+    before = [state for state, _, at in journal.gtt_states(row.seq) if at <= read_ns]
+    return bool(before) and before[-1] is GttState.ACTIVE
 
 
 __all__ = ["NOT_CONFIRMED", "add_record_parts"]

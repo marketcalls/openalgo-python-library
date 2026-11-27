@@ -3,8 +3,7 @@ style of `Result.summary()`:
 
     Session of 2026-11-16 (IST): SANDBOX mode, broker zerodha
     Strategies  : ema_cross (version 1f3a9c0b7d2e), orb (version 0c4d5e6f7a8b)
-    Trades      : 4 closed
-    Gross P&L   : Rs 1,250.00
+    Trades      : 4 closed, realized gross P&L Rs 1,250.00
     Charges     : Rs 182.40 (modelled)
     Net P&L     : Rs 1,067.60
     Slippage    : Rs 35.00 worse than the backtest
@@ -13,6 +12,13 @@ style of `Result.summary()`:
     Unprotected : 0 s without a stop at the broker
     Reconcile   : 0 mismatches
     End state   : flat
+
+The Trades line gives the gross P&L the closing fills realized. When a position is still
+open (or its marked P&L is not nothing) an "Open P&L : Rs 1,686.85, the positions still
+open, marked at their last price" line follows it, and the Net P&L line, which counts both
+less the charges, says so: "Rs 1,613.22 (realized and open, less the charges)" (the lead's
+ruling N5d-4 (b): a summary that named one Gross P&L, open positions included, beside the
+closed trades' count read as the closed trades' result).
 
 Each strategy is named with its version id (18-multi-strategy 12.1), when the session gave
 them. The Charges line reads "Rs 182.40 (modelled per fill; Rs 181.00 on the contract
@@ -65,6 +71,11 @@ from ._types import Mode
 
 # Rupee text has two decimals (paise); a slippage that rounds to zero there is none.
 _PAISE_DECIMALS = 2
+#: What the Open P&L line's figure is, and what the Net P&L line adds beside it.
+OPEN_WORDS = "the positions still open, marked at their last price"
+NET_WORDS = " (realized and open, less the charges)"
+#: The Trades line's words of the realized gross P&L beside the count.
+REALIZED_WORDS = "realized gross P&L"
 # The fields that count something: whole numbers of at least zero.
 _COUNTS = (
     "closed_trades",
@@ -83,7 +94,9 @@ class SessionSummary:
     `day` is the IST date and `mode` the mode the session ran in; `broker` is the broker
     OpenAlgo traded through and `strategies` the session's strategy names.
     `closed_trades` counts the round trips closed in the session. `gross_pnl` and
-    `charges` are rupees: the P&L of the session's fills before charges, and the charges
+    `charges` are rupees: the P&L of the session's fills before charges (realized, and the
+    positions still open marked at their last price: `open_pnl` is that part, rupees, and
+    `realized_pnl` the rest), and the charges
     the engine's cost model puts on them (the broker's trade book carries none), each
     fill's rounded to the paisa, so they add up across the day's restarts. A contract note
     rounds its lines once, so a strategy's `bt.Result` charges its fills the notes'
@@ -155,9 +168,11 @@ class SessionSummary:
     notes_charges: float | None = None
     carried: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    open_pnl: float = 0.0
 
     def __post_init__(self) -> None:
         _check_figure("gross_pnl", self.gross_pnl)
+        _check_figure("open_pnl", self.open_pnl)
         _check_figure("charges", self.charges)
         if self.notes_charges is not None:
             _check_figure("notes_charges", self.notes_charges)
@@ -192,6 +207,19 @@ class SessionSummary:
         """Rupees: the gross P&L less the modelled charges."""
         return self.gross_pnl - self.charges
 
+    @property
+    def realized_pnl(self) -> float:
+        """Rupees: the gross P&L the fills that closed units realized (the closed round
+        trips', and a partial exit's of a position still open), the gross P&L less the
+        open positions' marked P&L."""
+        return self.gross_pnl - self.open_pnl
+
+    @property
+    def shows_open(self) -> bool:
+        """Whether the summary names the open positions' marked P&L: a position is still
+        open, or it is not nothing."""
+        return not self.flat or round(self.open_pnl, _PAISE_DECIMALS) != 0
+
 
 def summary_text(summary: SessionSummary) -> str:
     """The summary of the module docstring: a title line, then one line per figure with
@@ -203,11 +231,15 @@ def summary_text(summary: SessionSummary) -> str:
     lines = [("Strategies", (", ".join(_named(summary)) or "none") + earlier)]
     if summary.limits:
         lines.append(("Limits", "; ".join(summary.limits)))
+    open_lines = [("Open P&L", f"{_rupees(summary.open_pnl)}, {OPEN_WORDS}")]
     lines += [
-        ("Trades", f"{summary.closed_trades} closed"),
-        ("Gross P&L", _rupees(summary.gross_pnl)),
+        (
+            "Trades",
+            f"{summary.closed_trades} closed, {REALIZED_WORDS} {_rupees(summary.realized_pnl)}",
+        ),
+        *(open_lines if summary.shows_open else []),
         ("Charges", _charges(summary)),
-        ("Net P&L", _rupees(summary.net_pnl)),
+        ("Net P&L", _rupees(summary.net_pnl) + (NET_WORDS if summary.shows_open else "")),
         ("Slippage", _slippage(summary.slippage, summary.slippage_not_compared)),
         *_stop_line(summary),
         ("Rejected", _count(summary.rejected_orders, "order")),
