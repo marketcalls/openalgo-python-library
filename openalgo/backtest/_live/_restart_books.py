@@ -25,15 +25,17 @@ journal's last update or the trade book, whichever says more; with nothing saved
 what its day-close record of an earlier day carries (`_restart_carried`, which judges such
 a leg: never refused). The restart rules (5.5, `_reconcile_rules.restart_kind`) judge it
 against the broker's: a broker position on a traded symbol that no journal position
-holds, and a journal position the broker does not hold that no trade of another order
-explains, refuse the start (LiveError naming them; nothing has been sent). An instrument
-several strategies share is judged as one, the sum of its members' journal positions
-against the broker's net (`_restart_groups`, 18-multi-strategy 4.10). A resumed leg whose
-saved stop does not work in the order book is an ERROR alert now (`_restart_stops`). A
-CNC leg is judged
-one-sided (`_broker_units.strategy_units`): the user's own units beyond it are no
-unknown position. Times are UTC nanoseconds, quantities signed units. Run by the main
-thread at the start.
+holds, and an MIS journal position the broker does not hold that no trade of another order
+explains, refuse the start (LiveError naming them and what to do; nothing has been sent).
+A CNC or NRML leg saved today counts the fills of its GTTs' children the journal binds
+after the save, and its fall toward a GTT the start found fired or gone resumes it; any
+other fall of it is a mismatch that locks its entries, never a refusal (`_restart_fired`).
+An instrument several strategies share is judged as one, the sum of its members' journal
+positions against the broker's net (`_restart_groups`, 18-multi-strategy 4.10). A resumed
+leg whose saved stop does not work in the order book is an ERROR alert now
+(`_restart_stops`). A CNC leg is judged one-sided (`_broker_units.strategy_units`): the
+user's own units beyond it are no unknown position. Times are UTC nanoseconds, quantities
+signed units. Run by the main thread at the start.
 """
 
 from __future__ import annotations
@@ -74,7 +76,6 @@ START_POLL_S = 0.5
 #: The generation of the start's book reads (the reconciler numbers its own from 1).
 _START_GENERATION = 0
 
-
 _NS = NANOS_PER_SECOND
 
 
@@ -109,7 +110,7 @@ class _Found:
     carried from an earlier day, its carried GTTs' moves by firing that the start's read
     found fired or gone (`_restart_carried.gone_moves`; None for a leg not carried); for a
     CNC or NRML leg saved today, its saved GTTs' moves by firing the start's read found
-    fired or gone (`_restart_fired.saved_moves`; None for any other)."""
+    fired or gone (`_restart_fired.saved_gtts`; None for any other)."""
 
     spec: Any
     saved: Saved | None

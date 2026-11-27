@@ -350,10 +350,9 @@ def _save_day(session: Session, unprotected_s: float, named: int, stopped_by: st
     """Save to journal L what a restart of the day needs, as the loop's step F does, now
     that the final fills are in: each running strategy's state with its figures, and its
     `self.state` when it changed; then the session's counts with what the close adds,
-    `named` mismatches and `unprotected_s` seconds unprotected, and how this start ended,
-    `stopped_by` (a restart of the day names it: `_session_restore.restart_lines`). A save
-    the journal cannot take is a warning of the result: the close goes on, since what is
-    open matters more than what is saved."""
+    `named` mismatches, `unprotected_s` seconds unprotected and `stopped_by` (a restart
+    names it). A save the journal cannot take is a warning of the result: the close goes
+    on, since what is open matters more than what is saved."""
     for trader in session.traders:
         try:
             save(session, trader)

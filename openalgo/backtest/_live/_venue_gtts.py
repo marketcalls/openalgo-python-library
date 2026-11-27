@@ -9,7 +9,9 @@ the style of the venue map's orders (`venue_map`).
   field of that side, 3.6). A "modify_gtt" or "cancel_gtt" names the journal's GTT the
   place's answer bound (`seq`): one made before that answer waits here, in order, and
   goes with it. A trailing modify (the same units) is ADJUST, any other change of a stop
-  PROTECT, as an order's (`_venue_requests`); every change of a GTT entry is ADJUST.
+  PROTECT, as an order's (`_venue_requests`); every change of a GTT entry is ADJUST. A
+  place of a GTT this map sent already is that same place: nothing more is sent, with a
+  warning in the log, never a session-ending error (the lead's ruling N5d-9).
 - **Answers to kernel calls.** PLACED `apply_gtt_placed` (a place a restart settled as
   the kernel holds it: `_venue_gtt_known.GttTakeBack.placed`); REFUSED of a place
   `apply_gtt_refused` (a leg's stop: the kernel exits the leg and locks the day's entries,
@@ -178,9 +180,9 @@ class GttMap(GttTakeBack):
 
     def requests(self, command: Mapping[str, Any]) -> list[GttRequest]:
         """The order worker's requests for one of the kernel's GTT commands: none for a
-        modify or cancel that waits for its place's answer, nor for a GTT a restart left
-        unsettled (module docstring). Raises LiveError for a command this map cannot
-        send."""
+        modify or cancel that waits for its place's answer, for a GTT a restart left
+        unsettled, nor for a place of a GTT this map sent already (module docstring).
+        Raises LiveError for a command this map cannot send."""
         kind, gtt_id = command.get("command"), int(command["gtt_id"])
         unsettled = self._gtts.get(gtt_id)
         if unsettled is not None and unsettled.unsettled:
@@ -193,7 +195,13 @@ class GttMap(GttTakeBack):
             return []
         if kind == "place_gtt":
             if gtt_id in self._gtts:
-                raise LiveError(f"kernel GTT g{gtt_id} of {self._strategy} is placed twice")
+                logger.warning(
+                    "%s: kernel GTT g%d was handed for placing again: it is the place sent "
+                    "already, so nothing more is sent",
+                    self._strategy,
+                    gtt_id,
+                )
+                return []
             purpose = Purpose.STOP if command.get("order_id") is None else Purpose.ENTRY
             self._gtts[gtt_id] = KernelGtt(purpose, gtt_terms(command))
             return [self._request(command, None)]

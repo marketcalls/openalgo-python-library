@@ -41,16 +41,18 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
 - Resting or waiting, gone from the GTT book after the save with its child not found (the
   journal's triggered): nothing, carried resting, and this start's follower judges it, as a
   record's.
-- A stop GTT the start's books show fired by the leg's fall (the lead's ruling N5d-1,
-  `_carry_fired.fired_by_fall`: gone or triggered in the GTT book, or triggered in the
-  journal, the leg fallen by exactly its units from the save's settled reference) with no
-  child the journal binds, at the broker or fired before the save (Triggered with its
-  child unbound, the crash in the minute after it fired): its child's fill of its units at
-  its limit, flagged `price_unverified` (and `missed_day` when trading days were missed
-  since), applied before either rule above, so the record carries the leg as the fire
-  left it and its writing ends the journal's GTT. Without the fall, those rules stand:
-  any other fall is a reconciliation mismatch at the start, entries locked and nothing
-  exited.
+- A stop GTT fired before the save (Triggered) with its child unbound (the crash in the
+  minute after it fired) that the start's books show fired by the leg's fall (the lead's
+  ruling N5d-1, `_carry_fired.fired_by_fall`: gone or triggered in the GTT book, the leg
+  fallen by exactly its units from the save's settled reference): its child's fill of its
+  units at its limit, flagged `price_unverified` (and `missed_day` when trading days were
+  missed since), applied before the rule of a Triggered GTT above, so the record carries
+  the leg as the fire left it and its writing ends the journal's GTT. One at the broker at
+  the save that is gone after it is carried, confirmed by the save's settled reference
+  when the journal shows it resting at that read (`_carry_rebuild_record`), and the
+  start's follower records its fire the same way, counted in the start's day (20 4.3).
+  Without the fall, the rules above stand: any other fall is a reconciliation mismatch at
+  the start, entries locked and nothing exited.
 - Resting or waiting, ended outside the session: `apply_gtt_ended` (expired, rejected) or
   `apply_gtt_cancelled`.
 - Anything else is not accounted for: the start is refused.
@@ -333,22 +335,17 @@ def _child_fills(
 def _fell(
     engine: Any, view: Mapping[str, Any], row: GttBinding, context: GttContext, done: GttsApplied
 ) -> bool:
-    """Apply the fire of stop GTT `view` (the journal's `row`) that the start's books show
-    fired by the leg's fall with no child the journal binds (module docstring; the lead's
-    ruling N5d-1): its child's fill of its units at its limit, flagged `context.flags`.
-    False, applying nothing, for any other GTT."""
-    state = view["state"]
-    if row.seq not in context.fell or context.journal.gtt_child(row.seq) is not None:
+    """Apply the fire of stop GTT `view` (the journal's `row`), fired before the save
+    (Triggered) with no child the journal binds, that the start's books show fired by the
+    leg's fall (module docstring; the lead's ruling N5d-1): its child's fill of its units at
+    its limit, flagged `context.flags`. False, applying nothing, for any other GTT: one at
+    the broker at the save is carried, and the start's follower records its fire."""
+    if view["state"] != "Triggered" or row.seq not in context.fell:
         return False
-    if state not in (*_AT_VENUE, "Triggered"):
+    if context.journal.gtt_child(row.seq) is not None:
         return False
-    gtt_id = int(view["gtt_id"])
     fired_ns = max(_state_ns(context.journal, row, _FIRED), context.saved_ns)
-    if state == "Requested":
-        call(engine.apply_gtt_placed, gtt_id)
     child = view.get("child_order_id")
-    if state != "Triggered":
-        child = call(engine.apply_gtt_triggered, gtt_id, fired_ns)
     if child is None or int(child) not in call(engine.working_orders):
         return False
     units, price = float(row.terms.quantity), row.terms.limit_price
@@ -356,7 +353,7 @@ def _fell(
     done.applied += 1
     done.fell.append(row.seq)
     done.left.append(
-        f"{_name(view, row)}: it fired after the last save with its child order not "
+        f"{_name(view, row)}: it fired before the session stopped with its child order not "
         f"recorded, and the books show the leg fallen by its units: its {row.terms.quantity} "
         f"units are recorded at its limit, {price:.2f}, flagged {', '.join(context.flags)}"
     )

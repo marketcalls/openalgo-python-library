@@ -100,12 +100,14 @@ def test_a_crash_after_a_replaces_cancel_reached_the_broker_protects_the_leg_onc
     make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
 ):
     # The cancel reached the broker. Where the GTT book shows it cancelled (history rows,
-    # and the sandbox's book, which names a fired GTT's child), it ended without firing: the
-    # start's follower ends it and the engine protects the leg again (3.4); the day's
-    # candles stand at 500.00, on the trailed stop, so it exits at market flagged
-    # stop_crossed rather than place a GTT the broker would fire at once. A broker's book of
-    # active GTTs only shows it gone, which no reference the close confirmed can tell from a
-    # fire: entries locked with an alert, and nothing is sent. Never a GTT placed for it.
+    # and the sandbox's book), it ended without firing: the start's follower ends it and the
+    # engine protects the leg again (3.4); the day's candles stand at 500.00, on the trailed
+    # stop, so it exits at market flagged stop_crossed rather than place a GTT the broker
+    # would fire at once. A broker's book of active GTTs only shows it gone: the save's
+    # settled read, which the journal shows it resting at (the lead's ruling N5d-1), finds
+    # the leg's 10 units unchanged once no child is found (60 s), so it ended without
+    # firing, and the leg gets one stop GTT at its trailed 500.00, SBIN trading at 503.00 by
+    # then. Nothing is placed before its end is told, and nothing is exited without it.
     world = carried_world(
         make_fake_openalgo, monkeypatch, tmp_path, CncKeptTrail, history=history, analyzer=analyzer
     )
@@ -114,14 +116,15 @@ def test_a_crash_after_a_replaces_cancel_reached_the_broker_protects_the_leg_onc
     outcome = world.run(CncKeptTrail)
 
     assert outcome.stopped_by == "ctrl_c"
-    later = [(c.what, c.detail["request"]) for c in calls(world, *SENDS) if c.ts_ns >= DAY3_START]
-    assert [g for g in gtts(world) if g[0] == "active"] == []
+    later = [c for c in calls(world, *SENDS) if c.ts_ns >= DAY3_START]
     if history or analyzer:
-        assert [(what, request["action"]) for what, request in later] == [("placeorder", "SELL")]
+        assert [(c.what, c.detail["request"]["action"]) for c in later] == [("placeorder", "SELL")]
         (sold,) = [f for f in outcome.fills if f.action == "SELL"]
         assert (sold.units, "stop_crossed" in sold.flags) == (10, True)
         assert (outcome.open_positions, held(world)) == ((), 0)
+        assert [g for g in gtts(world) if g[0] == "active"] == []
     else:
-        assert later == []
-        assert any(lock.reason == "gtt_unresolved" for lock in outcome.locks)
+        assert [c.what for c in later] == ["placegttorder"]
+        assert later[0].ts_ns >= DAY3_START + 60 * 10**9
+        assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 500.0, "SELL")]
         assert held(world) == 10

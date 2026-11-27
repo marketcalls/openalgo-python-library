@@ -5,7 +5,10 @@ modes and on both GTT book shapes.
 The market is `positional_samples`': on Monday 2026-11-16 SBIN trades every 10 s at 500.00
 until 15:32 IST. `CncKept` buys 10 SBIN CNC at its first decision (14:42:01, filled at once
 at 500.00), its entry kept in `self.state`, with a stop GTT 3 points below (497.00, the
-child's limit 492.00). The process ends at the crash point; the restart comes 30 s later.
+child's limit 492.00). The process ends at the crash point; the restart comes 30 s later,
+and a start on the next trading day (Tuesday) at 14:40:05 IST after the market ran to
+Monday's end with no session. The crash between an entry's fill and its stop GTT's place
+is the sandbox's of the lead's ruling N5d-9.
 
 Expected values come from the fake's books and the scenario, never from the session's code.
 """
@@ -107,6 +110,43 @@ def test_a_crash_after_the_entrys_place_reached_the_broker_restarts_with_one_sto
     (position,) = outcome.open_positions
     assert (position.units, position.stop_confirmed) == (10, True)
     assert not alerts(caplog, "error")
+
+
+@MODES
+@BOOKS
+def test_a_crash_after_the_entrys_place_reached_the_broker_refuses_the_next_day_sending_nothing(
+    make_fake_openalgo, monkeypatch, tmp_path, analyzer, history
+):
+    # The same crash, with no restart on Monday: Tuesday's start finds 10 SBIN held, which
+    # neither Monday's last save nor the journal's updates hold (the entry's answer was
+    # lost) and which the trade book of the day cannot tie to the entry. It is refused as
+    # unit N5c decided for an opening order that worked at a crash (the lead's ruling D5),
+    # naming what to do; no stop GTT is placed for units that may be the user's own.
+    world = world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history)
+    crashing(monkeypatch)
+    end_after(monkeypatch, "placeorder", "BUY")
+    run_to_crash(world, CncKept)
+    world.script.sleep((on(DAY1, 15, 32) - world.fake.clock.now()) / NS)
+    world.day, world.stop, world.feed = DAY1, StopFlag(), None
+    to_day(world, DAY2)
+    world.stop_at(on(DAY2, 14, 46))
+
+    with pytest.raises(PreflightError) as refused:
+        world.run(CncKept)
+
+    (failure,) = refused.value.failures
+    assert failure.startswith("CncKept: its entry order 20261116-")
+    assert (
+        "-1-CncKept-o1 (BUY 10 SBIN) still worked when its session of 2026-11-16 stopped "
+        "without its day-close record, and the books show 10 units where its last save and "
+        "the journal's updates hold 0: the start cannot tell what that order filled after the "
+        "stop from units of your own"
+    ) in failure
+    assert [
+        c for c in calls(world, "placeorder", "placegttorder") if c.ts_ns >= on(DAY2, 9, 0)
+    ] == []
+    assert gtts(world) == []
+    assert world.fake.holding("SBIN", "NSE") == 10
 
 
 @MODES

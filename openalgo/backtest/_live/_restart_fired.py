@@ -16,6 +16,11 @@ trade book's price or the GTT's limit, flagged `price_unverified`
 (`_gtt_follow`, `_session_gtts`); anything else is a mismatch that locks the strategy's
 entries and exits nothing. The leg is in flight for the reconciler meanwhile.
 
+A GTT the follower resolved before the session stopped, after the save (the journal's
+FIRED: its child bound, or missed), moved the leg already: its child's fills (or, missed,
+its units) count in the leg's journal position, and the child is the session's own order
+(`saved_gtts`; the restart then hands the loop that finding, `_session_restore_gtts`).
+
 Any other fall of a CNC or NRML leg is a reconciliation mismatch (7.3), never a refusal of
 the start: the strategy's entries are locked from the start, an alert names the figures,
 and nothing is exited (`Reconciler.differs_at_start`). The trade book's trades of the

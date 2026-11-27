@@ -144,9 +144,9 @@ def test_a_stop_gtt_fired_with_its_child_unbound_that_filled_after_the_crash_is_
     outcome = world.run(CncKept)
 
     assert (
-        f"CncKept: its stop GTT {trigger_id}: it fired after the last save with its child "
-        "order not recorded, and the books show the leg fallen by its units: its 10 units are "
-        "recorded at its limit, 492.00, flagged price_unverified"
+        f"CncKept: its stop GTT {trigger_id}: it fired before the session stopped with its "
+        "child order not recorded, and the books show the leg fallen by its units: its 10 "
+        "units are recorded at its limit, 492.00, flagged price_unverified"
     ) in world.lines
     assert [c for c in calls(world, *GTT_CALLS, *SENDS) if c.ts_ns >= DAY2_START] == []
     assert not any(lock.reason == "reconciliation" for lock in outcome.locks)
@@ -194,9 +194,11 @@ def gone_after_the_save(make_fake_openalgo, monkeypatch, tmp_path, *, child_fill
 def test_a_stop_gtt_gone_after_the_save_whose_child_filled_is_recorded_at_its_limit(
     make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
 ):
-    # The leg fell by exactly the GTT's 10 units from the save's settled read: the rebuild
-    # records the fire at the child's 492.00 limit, flagged price_unverified, and Tuesday
-    # carries nothing and sends nothing.
+    # The leg fell by exactly the GTT's 10 units from the save's settled read, which
+    # confirms the GTT (resting at that read by its state history, triggered now): the
+    # record carries it, and Tuesday's follower finds it gone with no child of today and
+    # records the fire at the child's 492.00 limit, flagged price_unverified, counted in
+    # Tuesday's figures (20-positional-live 4.3); nothing is sent and nothing locked.
     world = gone_after_the_save(
         make_fake_openalgo,
         monkeypatch,
@@ -214,11 +216,10 @@ def test_a_stop_gtt_gone_after_the_save_whose_child_filled_is_recorded_at_its_li
 
     outcome = world.run(CncKept)
 
-    assert (
-        f"CncKept: its stop GTT {trigger_id}: it fired after the last save with its child "
-        "order not recorded, and the books show the leg fallen by its units: its 10 units are "
-        "recorded at its limit, 492.00, flagged price_unverified"
-    ) in world.lines
+    sold = [(f.units, f.price, f.flags) for f in outcome.fills if f.action == "SELL"]
+    assert sold == [(10, 492.0, ("price_unverified",))]
+    (warned,) = alerts(caplog, "warn")
+    assert f"stop GTT {trigger_id} of SBIN NSE fired and its child order was not found" in warned
     assert [c for c in calls(world, *SENDS) if c.ts_ns >= DAY2_START] == []
     assert outcome.open_positions == ()
     assert {lock.reason for lock in outcome.locks} <= {"starting", "operator_stop"}

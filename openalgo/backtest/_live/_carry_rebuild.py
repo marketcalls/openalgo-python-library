@@ -82,11 +82,11 @@ FIRED_BEFORE_STOP = (
     "fired before the session stopped: the day-close record rebuilt after the stop carries "
     "the position without it"
 )
-#: The journal's note of a stop GTT whose fire by the leg's fall the rebuild applied
-#: (`_carry_rebuild_gtts`, the lead's ruling N5d-1), as `write` ends it.
+#: The journal's note of a stop GTT whose fire (its child unbound) the rebuild applied by
+#: the leg's fall (`_carry_rebuild_gtts`, the lead's ruling N5d-1), as `write` ends it.
 FELL_AFTER_SAVE = (
-    "fired after the last save, its child not recorded: the day-close record rebuilt after "
-    "the stop records its units at its limit, flagged price_unverified"
+    "fired before the session stopped, its child not recorded: the day-close record rebuilt "
+    "after the stop records its units at its limit, flagged price_unverified"
 )
 
 

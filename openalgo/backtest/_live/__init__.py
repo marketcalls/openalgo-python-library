@@ -85,7 +85,8 @@ is `_session_rearm`'s (its warnings at every start and close), a future the exch
 settles on the session's day `_session_expiry`'s, and a daily or longer strategy's bars
 and pre-open decision (20-positional-live 8) `_plan_daily`'s and `_session_pre_open`'s,
 the bar due at a start `_pre_open_due`'s. A stock future or option, which `bt.live` does
-not trade yet, is refused in `_plan_stock`'s words. The alert of a session whose mode
+not trade yet, is refused in `_plan_stock`'s words; `positional_stops` as a dict is read by
+`_plan_stops`. The alert of a session whose mode
 guard locked is `_session_breach`'s. OpenAlgo's product
 names are `.._products`'.
 

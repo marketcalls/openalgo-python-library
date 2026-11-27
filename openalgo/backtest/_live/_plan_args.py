@@ -28,8 +28,8 @@ and 3.1 step 1; decisions 3 and 9 of its section 10.0; unit 7). Part of `plan`.
   (`account_max_trades_per_day`, `account_daily_profit_target`) one value for the session.
   `max_orders_per_second` is the session's order rate (rule 12, `_order_throttle`).
 - `positional_stops` (20-positional-live 6, decision 11.4) is taken as `bt.backtest` takes
-  it, one value or a dict by class name, with each strategy's risk settings: its value is
-  checked where `bt.backtest` checks it, by the same function (`_risk_settings`).
+  it, one value or a dict by class name (one that need not name an MIS strategy,
+  `_plan_stops`), with each strategy's risk settings, checked as `bt.backtest` checks it.
 
 Every other value is checked where `bt.backtest` checks it, when the plan resolves each
 strategy's settings (`_plan_strategies`), so a live session and a backtest refuse the
@@ -47,8 +47,7 @@ from typing import Any
 
 from .._messages import not_supported
 from .._products import MIS
-from .._risk_settings import GTT_STOPS, rupees_amount
-from .._settings import _product as product_of
+from .._risk_settings import rupees_amount
 from .._strategy_args import (
     MANDATORY,
     account_trade_cap,
@@ -62,6 +61,7 @@ from .._strategy_args import (
 from ..errors import ConfigError
 from ..strategy import Strategy
 from ._order_rate import DEFAULT_ORDERS_PER_SECOND
+from ._plan_stops import mis_left_out
 from ._preflight_plan import positive_amount
 from .data_worker import HISTORY_SOURCE
 from .series import DEFAULT_BASE
@@ -157,19 +157,18 @@ class LiveArguments:
 
     `strategies` are the strategy classes in call order and `names` their class names.
     `capital`, `max_daily_loss` and `params` are each strategy's values as given, by
-    name (`max_daily_loss` None where only the class may set it). `settings` are the
-    `bt.backtest` settings of the session that the call gave (`costs`, `risk_basis`,
+    name (`max_daily_loss` None where only the class may set it; `capital_by_name` True
+    when `capital=` came as a dict, whose entry a refusal's advice names). `settings` are
+    the `bt.backtest` settings of the session that the call gave (`costs`, `risk_basis`,
     `round_levels`, `strict_config`: one value for every strategy) and `risk` each
     strategy's risk settings the call gave (`_strategy_args.RISK_SETTINGS`), by name; a
-    strategy's class attributes of the same names override them as in a backtest, and
-    the settings not
-    given take `bt.backtest`'s defaults (`backtest_arguments`); `positional_stops`, when
-    given, is among each strategy's `risk`. The rest are the session's
-    own: `account_max_daily_loss` in rupees, `alerts_to`, `account`, `live_dir` and
-    `on_stop`; `daily_limits` each strategy's daily limits by name (`DAILY_LIMITS`, None
-    where not set), the account's `account_max_trades_per_day` and
-    `account_daily_profit_target` (rupees), and `max_orders_per_second`, the order rate.
-    """
+    strategy's class attributes of the same names override them as in a backtest, and the
+    settings not given take `bt.backtest`'s defaults (`backtest_arguments`);
+    `positional_stops`, when given, is among each strategy's `risk`. The rest are the
+    session's own: `account_max_daily_loss` in rupees, `alerts_to`, `account`, `live_dir`
+    and `on_stop`; `daily_limits` each strategy's daily limits by name (`DAILY_LIMITS`,
+    None where not set), the account's `account_max_trades_per_day` and
+    `account_daily_profit_target` (rupees), and `max_orders_per_second`, the order rate."""
 
     strategies: tuple[type[Strategy], ...]
     names: tuple[str, ...]
@@ -187,8 +186,6 @@ class LiveArguments:
     account_max_trades_per_day: int | None
     account_daily_profit_target: float | None
     max_orders_per_second: int
-    #: Whether the call gave `capital=` as a dict by strategy name: a refusal's advice then
-    #: names the strategy's entry (`_carry_start.capital_refusals`).
     capital_by_name: bool = False
 
     def backtest_arguments(self, name: str, day: Any, present_ns: int) -> dict[str, Any]:
@@ -287,22 +284,6 @@ def _orders_per_second(value: Any) -> int:
     return value
 
 
-def _mis_left_out(stops: Any, strategies: Sequence[type[Strategy]]) -> Any:
-    """`positional_stops` with each MIS strategy a dict leaves out given the default: an
-    MIS position has no overnight stop to choose, so a dict need name only the CNC and NRML
-    strategies, as a value given for an MIS strategy has no effect (the lead's ruling
-    N5d-8 (c)). Anything else unchanged."""
-    if not isinstance(stops, Mapping):
-        return stops
-    left_out = {
-        strategy.__name__: GTT_STOPS
-        for strategy in strategies
-        if strategy.__name__ not in stops
-        and product_of(strategy, None, strategy.interval, strategy.exchange) == MIS
-    }
-    return {**stops, **left_out}
-
-
 def _given(settings: Mapping[str, Any]) -> dict[str, Any]:
     """The settings the call gave: those not left at `bt.backtest`'s default."""
     return {name: value for name, value in settings.items() if value is not BACKTEST_DEFAULT}
@@ -373,7 +354,7 @@ def live_arguments(
         "max_positions": max_positions,
         "drawdown_halt": drawdown_halt,
         "cooldown": cooldown,
-        "positional_stops": _mis_left_out(positional_stops, strategies),
+        "positional_stops": mis_left_out(positional_stops, strategies),
     }
     return LiveArguments(
         strategies=strategies,
