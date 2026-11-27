@@ -259,3 +259,32 @@ def test_a_gtt_entry_filled_while_no_session_ran_and_sold_by_hand_gets_no_stop_g
         assert check(sweep, outcome, alerted(caplog)) == []
     finally:
         patch.undo()
+
+
+@BOOKS
+def test_a_sale_by_hand_is_never_taken_as_a_gone_gtts_child_in_the_sandbox(
+    make_fake_openalgo, tmp_path, caplog, history
+):
+    # The sweep's target scenario on the CNC leg in the sandbox: the target asks for its
+    # stop GTT's cancel before its exit, the process ends right after the cancel reached
+    # the broker (its answer lost), and the leg is sold by hand. A book of active GTTs no
+    # longer lists the GTT, so the restart looks for its child in the order book: the
+    # sandbox's names each order's strategy, and the sale by hand is never taken as the
+    # child (the review of unit N5d, round 2: the full sweep's finding). A broker's book
+    # names none, and there the sale by hand of the GTT's units cannot be told from it.
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "target", CNC, True, history, "after cancelgttorder"
+    )
+    try:
+        caplog.clear()
+
+        outcome = continue_sold_by_hand(sweep)
+
+        fake = sweep.world.fake
+        sales = {order.order_id for order in fake.orders(fake.mode) if order.strategy == "manual"}
+        assert not isinstance(outcome, Exception)
+        assert sales
+        assert [fill for fill in outcome.fills if fill.order_id in sales] == []
+        assert check(sweep, outcome, alerted(caplog)) == []
+    finally:
+        patch.undo()

@@ -5,13 +5,16 @@ GTT's leg's units say of it is `_gtt_units`'.
 
 - **The child** (`child_candidates`, 3.2 rule 2): an order of the order book on the GTT's
   symbol, exchange, product and side, for its units (or for the units of a modify that
-  cannot be told, which the broker may hold instead: the lead's ruling N3b-0 (a)), placed
-  at or after the last read that
-  showed the GTT resting (less the clock skew the preflight allows, as an unbound intent's
-  order is looked for: `_order_book.CLOCK_SKEW_LIMIT_NS`), and taken by nothing of the
-  session (no intent of the journal is bound to it, nor is it another GTT's child). A row
-  whose units or time cannot be read is a possible child the engine cannot tell apart
-  (`unsure`): with any, or with more than one sure, the engine never guesses (rule 5).
+  cannot be told, which the broker may hold instead: the lead's ruling N3b-0 (a)), of the
+  GTT's strategy when the row names one (the sandbox's book does, a broker's does not: an
+  order of another strategy, a sale by hand among them, is never the child; the review of
+  unit N5d, round 2, as `_order_book` matches an intent), placed at or after the last read
+  that showed the GTT resting (less the clock skew the preflight allows, as an unbound
+  intent's order is looked for: `_order_book.CLOCK_SKEW_LIMIT_NS`), and taken by nothing
+  of the session (no intent of the journal is bound to it, nor is it another GTT's child).
+  A row whose units or time cannot be read is a possible child the engine cannot tell
+  apart (`unsure`): with any, or with more than one sure, the engine never guesses (rule
+  5).
 - **A missed child's price** (`missed_price`): the trade book's trades of the leg on the
   GTT's side by orders the session did not send, newest first, for the units of the terms
   it fired on, averaged; None when the trade book holds none (the limit of those terms
@@ -113,11 +116,14 @@ def missed_price(
 
 
 def _same_leg(gtt: GttBinding, row: Mapping[str, Any]) -> bool:
-    """Whether an order-book row is on `gtt`'s symbol, exchange, product and side; a row
-    that names no product is taken as the GTT's (a book that leaves it out)."""
+    """Whether an order-book row is on `gtt`'s strategy (when it names one), symbol,
+    exchange, product and side; a row that names no product is taken as the GTT's (a book
+    that leaves it out)."""
     product = str(row.get("product") or gtt.product).upper()
+    strategy = row.get("strategy")
     return (
-        row.get("symbol") == gtt.symbol
+        (not strategy or strategy == gtt.strategy)
+        and row.get("symbol") == gtt.symbol
         and row.get("exchange") == gtt.exchange
         and product == gtt.product
         and str(row.get("action") or "").upper() == gtt.terms.side

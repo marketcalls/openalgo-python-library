@@ -122,7 +122,15 @@ class Saved:
     @property
     def gtt_ids(self) -> frozenset[int]:
         """The kernel ids of the GTTs the saved state holds."""
-        return frozenset(int(gtt["gtt"]) for gtt in self.live_state.get("gtts") or [])
+        return frozenset(self.gtt_states)
+
+    @property
+    def gtt_states(self) -> dict[int, str]:
+        """The kernel's state of each GTT the saved state holds (the binding's
+        `GTT_STATES`), by kernel id."""
+        return {
+            int(gtt["gtt"]): str(gtt.get("status")) for gtt in self.live_state.get("gtts") or []
+        }
 
     @property
     def resting_as_gtt(self) -> frozenset[int]:

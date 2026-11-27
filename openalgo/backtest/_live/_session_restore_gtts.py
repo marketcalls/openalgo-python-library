@@ -12,7 +12,10 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
 - Requested, none in the journal: its place never reached the worker; placed now.
 - Requested, bound with the same terms: placed before the crash; confirmed
   (`apply_gtt_placed`) and taken back.
-- Active, bound with the same terms: taken back.
+- Active, bound with the same terms: taken back. So is one the save holds Active that the
+  kernel asked to modify or cancel since its restore (an order of the save the restart
+  rejected, after which the kernel fits its stop again: the review of unit N5d, round 2):
+  the loop sends that request once, with the kernel's other commands.
 - ModifyPending, bound with the resting terms: its modify never reached the worker; taken
   back and modified now.
 - ModifyPending, bound with the modify's terms: modified before the crash; taken back
@@ -63,7 +66,7 @@ from __future__ import annotations
 
 import datetime as dt
 import enum
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -84,6 +87,8 @@ _LIVE_STATES = frozenset({"Requested", "Active", "ModifyPending", "CancelPending
 AT_VENUE_STATES = frozenset({"Requested", "Active", "ModifyPending", "CancelPending"})
 #: The journal's states of a GTT bound at the broker that has not ended.
 _BOUND = frozenset({GttState.PLACED, GttState.ACTIVE, GttState.TRIGGERED})
+#: The kernel's states of a GTT with a request of the kernel's waiting (a modify, a cancel).
+_ASKED_SINCE = frozenset({"ModifyPending", "CancelPending"})
 #: Half a paisa: two trigger prices closer than it are the same price.
 _PAISA = 0.005
 
@@ -157,14 +162,18 @@ def restore_gtts(
     session: Any,
     trader: Trader,
     bindings: Mapping[int, int] | None = None,
-    saved: Collection[int] | None = None,
+    saved: Mapping[int, str] | None = None,
 ) -> None:
     """Take back `trader`'s restored GTTs (module docstring) and hand the order worker the
     calls that never reached it, after the kernel's restore and before its leg is
     protected; `session` is the `_session_loop.Session`, `bindings` the journal's GTT of
     each kernel GTT the saved state kept (`_carry_restore.gtt_bindings`), by which a GTT
-    carried from an earlier day is found, and `saved` the kernel ids of the GTTs the saved
-    state holds (None: every GTT of the kernel). Used for a saved state of today only: a
+    carried from an earlier day is found, and `saved` the kernel's state of each GTT the
+    saved state holds, by kernel id (None: every GTT of the kernel, as it stands). A GTT
+    the save holds Active that the kernel moved to a modify or cancel since (an order of
+    the save the restart rejected, after which the kernel fits its stop again: the review
+    of unit N5d, round 2) is taken back as the save holds it, and the loop sends the
+    kernel's command once with the others. Used for a saved state of today only: a
     carry from an earlier day is taken back by `_carry_restore`, and a GTT the kernel made
     since the restore (the stop GTT of an entry whose fill the restore applied) goes out
     with the loop's commands, so it is not taken back here: taken back too, it would be
@@ -175,7 +184,7 @@ def restore_gtts(
     views = [dict(v) for v in call(trader.engine.gtts, INSTRUMENT, trader.product)]
     views = [v for v in views if v["state"] in _LIVE_STATES and gtts.gtt(int(v["gtt_id"])) is None]
     if saved is not None:
-        views = [v for v in views if int(v["gtt_id"]) in saved]
+        views = [_as_saved(v, saved) for v in views if int(v["gtt_id"]) in saved]
     if not views:
         return
     journal = session.parts.journal
@@ -189,6 +198,15 @@ def restore_gtts(
             "gtt_restored", strategy=trader.name, gtt=view["gtt_id"], settle=decided.settle.value
         )
     session.hand_over(requests)
+
+
+def _as_saved(view: dict[str, Any], saved: Mapping[int, str]) -> dict[str, Any]:
+    """`view` as the save holds its GTT when the save holds it Active and the kernel has
+    asked for a modify or cancel of it since (`restore_gtts`): that request is the loop's
+    to send with the kernel's commands, never the restart's."""
+    if saved[int(view["gtt_id"])] == "Active" and view["state"] in _ASKED_SINCE:
+        return {**view, "state": "Active", "pending": None}
+    return view
 
 
 def _apply(

@@ -302,7 +302,7 @@ def _after(session: Any, trader: Trader, leg: LegStart, restart: Restart) -> Non
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).
-        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_ids)
+        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_states)
     units = trader.open_units()
     if units == 0:
         return

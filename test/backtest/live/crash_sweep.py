@@ -51,7 +51,12 @@ refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSA
 `FLAT_REFUSAL` when its words name each order of the strategy still working at the
 broker, which a refused start leaves there). The session invariants of 16-session-design
 7.1 run too; after a sale by hand that the next day's start finds settled (`SETTLED`), the
-sum rule is waived: the strategy starts flat, and no kernel holds the earlier day's fills.
+sum rule is waived: the strategy starts flat, and no kernel holds the earlier day's fills;
+and isolation (I5) is waived when the start bound the sale by hand, in a broker's order
+book, which names no strategy, as an exit whose place the crash left unanswered (one order
+of the intent's shape placed after it is the intent's, 16-session-design 5.5) or as the
+child of a GTT gone from a book of active GTTs (an order of the child's shape placed since,
+20-positional-live 3.2): the leg's units are right either way.
 
 Times are UTC nanoseconds on the fake's clock, prices rupees, quantities units.
 """
@@ -75,6 +80,7 @@ from session_samples import NS, StopFlag
 
 import openalgo.backtest as bt
 from openalgo.backtest._live._journal_gtt_rows import GttState
+from openalgo.backtest._live._types import Mode
 from openalgo.backtest._live._venue_children import missed_child_id
 from openalgo.backtest._live.journal import Journal
 from openalgo.backtest.errors import LiveError, PreflightError
@@ -586,6 +592,11 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
         if _flat_refused(sweep, outcome):
             return _working_named(sweep, outcome)
         return [f"the start was refused: {outcome}"]
+    if _sale_taken_as_unanswered(sweep):
+        # A broker's order book names no strategy, and the sale by hand has the shape of an
+        # exit the crash left unanswered, or of a gone GTT's child: the start binds it as
+        # that order (module docstring), which leaves the leg's units right either way.
+        sweep.world.trace.waive("isolation", "the sale by hand bound as the session's order")
     if sweep.sold_by_hand and any(SETTLED in line for line in sweep.world.lines):
         # The sale by hand closed what the earlier day's session held and the strategy
         # started flat: no kernel holds that day's own fills, which the sum rule (I4) takes
@@ -604,6 +615,23 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     except InvariantBroken as error:
         broken.append(f"session invariant: {error}")
     return broken
+
+
+def _sale_taken_as_unanswered(sweep: Sweep) -> bool:
+    """Whether the session bound an order of the sale by hand to one of its intents, or as
+    a GTT's child, in a broker's book, which names no strategy (`check`)."""
+    fake = sweep.world.fake
+    if not sweep.sold_by_hand or fake.mode is not Mode.LIVE:
+        return False
+    sales = {order.order_id for order in fake.orders(fake.mode) if order.strategy == "manual"}
+    bound: set[str] = set()
+    with journal_of(sweep.world) as journal:
+        for day in {DAY1, _day_of(sweep.world)}:
+            bound |= {order.order_id for order in journal.bound_orders(day=day)}
+            for gtt in journal.day_gtts(sweep.strategy.__name__, day=day):
+                child = journal.gtt_child(gtt.seq)
+                bound |= set() if child is None else {child.order_id}
+    return bool(sales & bound)
 
 
 def _decided(error: Exception) -> bool:

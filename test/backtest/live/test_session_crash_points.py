@@ -484,3 +484,38 @@ def test_a_crash_in_a_targets_cancel_of_the_stop_gtt_restarts_with_the_exit_sent
         assert check(sweep, outcome, alerted(caplog)) == []
     finally:
         patch.undo()
+
+
+@MODES
+@BOOKS
+@pytest.mark.parametrize("event", ["write record_intent", "before placeorder"])
+def test_a_crash_before_a_partial_exit_is_sent_restarts_with_one_modify_of_the_stop_gtt(
+    make_fake_openalgo, tmp_path, caplog, analyzer, history, event
+):
+    # The sweep's partial scenario: the first of two targets is reached at 14:43:00, the
+    # stop GTT is cut to half the units (its modify confirmed and saved), and the process
+    # ends before the partial exit's order reaches the broker. The restart rejects that
+    # exit (never sent), and the kernel fits its stop GTT to the whole leg again with one
+    # modify, which is sent once. Before, the restart took the kernel's new modify for one
+    # the save waited for and sent it as well: the second answer was refused, and the
+    # strategy's entries were locked with an ERROR alert (the review of unit N5d, round 2:
+    # the sweep's check of a lock while every GTT rests followed). On the CNC leg: the NRML
+    # leg's one lot has no half to exit.
+    leg = CNC
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "partial", leg, analyzer, history, event
+    )
+    try:
+        restart_ns = sweep.world.fake.clock.now()
+        caplog.clear()
+        outcome = continue_same_day(sweep)
+
+        assert not isinstance(outcome, Exception)
+        modifies = [c for c in calls(sweep.world, "modifygttorder") if c.ts_ns >= restart_ns]
+        assert len(modifies) == 1
+        assert "gtt_unresolved" not in {lock.reason for lock in outcome.locks}
+        (position,) = outcome.open_positions
+        assert (position.units, position.stop_confirmed) == (leg.units, True)
+        assert check(sweep, outcome, alerted(caplog)) == []
+    finally:
+        patch.undo()
