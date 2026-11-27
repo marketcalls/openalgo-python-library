@@ -36,6 +36,8 @@ OWN_UNITS = (
     "strategy's units are sold and its GTTs cancelled, start it under another account name "
     "(account=)"
 )
+#: The instrument's own refusal of a tick of 0 rupees.
+TICK_REFUSED = "Instrument.tick_size must be positive rupees or None, got 0.0"
 
 
 def crashed_monday(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history=True):
@@ -109,6 +111,21 @@ def test_a_save_of_another_instrument_than_the_strategy_trades_is_refused(
     assert refused_on_tuesday(world) == (
         f"CncKept: its save of {DAY1} is of NSE:INFY, and it trades NSE:SBIN now, so what "
         f"it holds cannot be rebuilt: {CHECK_BY_HAND}{OWN_UNITS}",
+    )
+
+
+@MODES
+def test_a_save_of_facts_the_instrument_cannot_hold_now_is_refused_naming_them(
+    make_fake_openalgo, monkeypatch, tmp_path, analyzer
+):
+    # The save's kernel session priced SBIN on a tick of 0 rupees, which no instrument
+    # holds: the strategy no longer trades SBIN as saved (the lead's ruling N5d-3 (b)).
+    world = crashed_monday(make_fake_openalgo, monkeypatch, tmp_path, analyzer)
+    change_the_save(world, lambda state: state["kernel_instruments"][0].update(tick_size=0.0))
+
+    assert refused_on_tuesday(world) == (
+        f"CncKept: its save of {DAY1} is of NSE:SBIN, which it no longer trades as saved "
+        f"({TICK_REFUSED}): what it holds cannot be rebuilt: {CHECK_BY_HAND}{OWN_UNITS}",
     )
 
 

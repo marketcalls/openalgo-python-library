@@ -97,8 +97,8 @@ def to_tuesday(world):
 #: unsent (the lead's ruling N5c-4 (j)), written out.
 KEPT_EXIT = (
     "DailyInOut: the stop leaves the orders of its decision on its D bar closing on "
-    "2026-11-16 (SELL 10 MARKET) unsent: a restart today sends them, at the open or at once "
-    "after it, flagged late_decision, since that bar is not decided again; with no restart "
+    "2026-11-16 (SELL 10 MARKET) unsent: a restart today sends them at the open, or at once "
+    "after it flagged late_decision, since that bar is not decided again; with no restart "
     "today they are never sent"
 )
 
@@ -207,6 +207,10 @@ def test_a_second_start_on_tuesday_decides_nothing_again_and_places_no_second_st
         "complete",
     )
     assert open_of(TUESDAY) <= sold.placed_ns
+    # Sent at the open by a restart before it: on time, so not flagged late_decision (the
+    # lead's ruling N5d-3 (a)).
+    (fill,) = [fill for fill in second.fills if fill.action == "SELL"]
+    assert "late_decision" not in fill.flags
     assert [g for g in gtts(world) if g[0] == "active"] == []
     assert second.open_positions == ()
     assert not alerts(caplog, "error")

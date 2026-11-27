@@ -73,7 +73,7 @@ CANCELLED_UNSENT = (
 #: saved state (module docstring).
 KEPT_UNSENT = (
     "{name}: the stop leaves the orders of its decision on its {interval} bar closing on "
-    "{day} ({orders}) unsent: a restart today sends them, at the open or at once after it, "
+    "{day} ({orders}) unsent: a restart today sends them at the open, or at once after it "
     "flagged late_decision, since that bar is not decided again; with no restart today they "
     "are never sent"
 )

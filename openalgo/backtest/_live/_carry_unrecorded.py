@@ -40,11 +40,11 @@ order and trade books, and the GTT book of every status).
   still be held and what to do (`CHECK_BY_HAND`): a save the rebuild refuses (a save the
   kernel refuses, one an earlier version wrote, an update that cannot be accounted for), a
   loose GTT (with no save, or one the rebuilt record neither binds nor found fired before
-  the session stopped), and an order that
-  opens or adds still working when the session stopped while the books show the leg other
-  than the record holds it. A CNC leg the books show held may hold units of the user's own,
-  which the books cannot tell from the strategy's (7.2): the refusal names them and the way
-  out that remains, another account name.
+  the session stopped), and an order that opens or adds still working when the session
+  stopped while the books show the leg other than the record holds it (a strategy GTT
+  order's child bound with no word of its fills among them). A CNC leg the books show held
+  may hold units of the user's own, which the books cannot tell from the strategy's (7.2):
+  the refusal names them and the way out that remains, another account name.
 
 A strategy with a save of today (`resumed_today`) is not judged at all, and no set-aside
 line is shown for it: an earlier start today passed this judgement (anything loose was
@@ -167,12 +167,11 @@ def judge(
     carry: CarryAtStart,
     rebuild: Callable[[Unrecorded, dt.date], Rebuilt],
 ) -> tuple[CarryAtStart, list[str], list[Rebuilt]]:
-    """Judge `held` against `books` (module docstring): (the carry with the banner's line
-        of each settled strategy, a refusal for each strategy nothing safe can be continued
-        of, the strategies whose session was rebuilt by `rebuild` (given the strategy and the day
-    of its save) and its record written). A
-        settled strategy's journal GTTs are ended through `journal`. Raises JournalError when
-        the journal cannot be read or written."""
+    """Judge `held` against `books` (module docstring): (the carry with the banner's line of
+    each settled strategy, a refusal for each strategy nothing safe can be continued of, the
+    strategies whose session was rebuilt by `rebuild` (given the strategy and the day of its
+    save) and its record written). A settled strategy's journal GTTs are ended through
+    `journal`. Raises JournalError when the journal cannot be read or written."""
     settled: list[str] = []
     refusals: list[str] = []
     rebuilt: list[Rebuilt] = []

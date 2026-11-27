@@ -20,7 +20,10 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
   place under way (a modify that could not be told, cancelled and placed again: the
   journal's requested, bound to no trigger ID): nothing, carried on the terms asked, and
   the next start settles the place by the GTT book, as a same-day restart settles it
-  (`_session_restore_gtts`).
+  (`_session_restore_gtts`). Its replacement's cancel under way (the journal's
+  cancelling; the lead's ruling N5d-2): nothing, carried as it stood, and the next start
+  takes it back unsettled, as a same-day restart does: the strategy's entries locked with
+  an ERROR alert, nothing placed while it may have fired and nothing exited.
 - CancelPending, cancelling: nothing, it rests until the next start's read. Cancelled:
   `apply_gtt_cancelled`.
 - Resting or waiting, fired with its child bound: `apply_gtt_triggered`, then the child's
@@ -184,6 +187,11 @@ def _waiting(view: Mapping[str, Any], row: GttBinding | None) -> tuple[_Step, st
         return _Step.UNDER_WAY, f"{what} was under way when the session stopped"
     if state == "ModifyPending" and row.state is GttState.REQUESTED and row.trigger_id is None:
         why = "the place that replaces it after its cancel was under way when the session stopped"
+        return _Step.UNDER_WAY, why
+    if state == "ModifyPending" and row.state is GttState.CANCELLING:
+        # The cancel of a modify that could not be told (the lead's ruling N5d-2): carried as
+        # under way, and the next start takes it back unsettled, as a same-day restart does.
+        why = "the cancel that replaces its modification was under way when the session stopped"
         return _Step.UNDER_WAY, why
     if state == "ModifyPending" and row.state in _RESTING:
         modified = same_terms(view["pending"], row)
