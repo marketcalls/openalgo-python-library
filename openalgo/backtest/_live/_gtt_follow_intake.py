@@ -53,14 +53,16 @@ class FollowerIntake:
         also the reference from before the place of a GTT of the leg recorded after it (a
         place a restart finds under way, `_gtt_send`). One the close did not confirm is
         judged by the first read of the GTT book: resting, it takes the leg's reference
-        then; gone, it has none (a MISMATCH)."""
+        then; gone, it has none (a MISMATCH). A same-day restart gives the references of the
+        day's saves the same way (`_restart_references`), each with the session's own
+        units on the leg then (`CarriedReference.own`)."""
         gtts = self._journal.open_gtts()
         for gtt in gtts:
             if gtt.trigger_id is not None:
                 self._followed[gtt.seq] = Followed(gtt, active_ns=self._last_change(gtt))
         for reference in carried:
             leg, read_ns = reference.leg, reference.read_ns
-            self._references.take(leg, reference.units, 0, read_ns)
+            self._references.take(leg, reference.units, reference.own, read_ns)
             followed = self._followed.get(reference.seq)
             if followed is not None and reference.confirmed:
                 self._references.pin(reference.seq, leg)

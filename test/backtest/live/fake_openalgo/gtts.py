@@ -12,11 +12,12 @@ mapping (broker/zerodha/mapping/gtt_data.py, `map_gtt_book`).
   "triggered" and places its child, a LIMIT order at the GTT's limit for its symbol,
   exchange, product, side and units, which the book then works like any order.
 - The book (`gtt_rows`): "active" lists the resting GTTs only; "all" adds the ended ones
-  where the book keeps history (the sandbox, and a broker whose fake was built with
-  `gtt_history=True`); a broker without history lists the active ones whatever is asked,
-  so a GTT that fired or was cancelled is simply gone from it. Active rows come first,
-  each group newest first. Only the sandbox's rows name the child (`triggered_order_id`)
-  and the strategy.
+  where the book keeps history (a broker whose fake was built with `gtt_history=True`,
+  and the sandbox unless a test makes its book list active GTTs only, as one OpenAlgo
+  server was seen to on 2026-11-27: `FakeOpenAlgo.sandbox_gtt_book_active_only`); a book
+  without history lists the active ones whatever is asked, so a GTT that fired or was
+  cancelled is simply gone from it. Active rows come first, each group newest first. Only
+  the sandbox's rows name the child (`triggered_order_id`) and the strategy.
 
 The fake models no GTT margin and no expiry date: the sandbox's `margin_blocked` is left
 out of its rows and `expires_at` is empty, as for a broker that does not give one. Prices
@@ -104,12 +105,11 @@ def gtt_rows(
     gtts: list[FakeGtt], mode: Mode, *, status: str, history: bool
 ) -> list[dict[str, Any]]:
     """The rows of a GTT book answer for `status` ("active" or "all"): active rows first,
-    then the ended ones where the book keeps `history` (always in the sandbox), each group
-    newest first (module docstring)."""
-    keeps = mode is Mode.SANDBOX or history
+    then the ended ones where the book keeps `history`, each group newest first (module
+    docstring)."""
     newest = sorted(gtts, key=lambda gtt: gtt.created_ns, reverse=True)
     rows = [gtt for gtt in newest if gtt.active]
-    if status == "all" and keeps:
+    if status == "all" and history:
         rows += [gtt for gtt in newest if not gtt.active]
     return [gtt_row(gtt, mode) for gtt in rows]
 

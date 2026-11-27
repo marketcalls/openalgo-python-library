@@ -186,6 +186,9 @@ class LiveArguments:
     account_max_trades_per_day: int | None
     account_daily_profit_target: float | None
     max_orders_per_second: int
+    #: Whether the call gave `capital=` as a dict by strategy name: a refusal's advice then
+    #: names the strategy's entry (`_carry_start.capital_refusals`).
+    capital_by_name: bool = False
 
     def backtest_arguments(self, name: str, day: Any, present_ns: int) -> dict[str, Any]:
         """The arguments of the backtest of strategy `name` on the IST date `day` with
@@ -382,6 +385,7 @@ def live_arguments(
             account_daily_profit_target, "account_daily_profit_target"
         ),
         max_orders_per_second=_orders_per_second(max_orders_per_second),
+        capital_by_name=isinstance(capital, Mapping),
     )
 
 

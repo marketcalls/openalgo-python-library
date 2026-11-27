@@ -20,6 +20,9 @@ preflight, so that every check and refusal of a carry comes before anything is s
 - **The capital** (`capital_refusals`): the engine continues a carried position only with
   the capital it was entered with (`restore_carried_state` refuses another), so a start
   passing another `capital=` is refused before the preflight, naming the figure to pass.
+  A same-day restart is judged the same way against each strategy's save of the day
+  (`restart_capital_refusals`, the lead's ruling N5d-7: `restore_live_state` refuses
+  another capital too, flat or not).
 - **Expired contracts**: a carried position on a contract whose last trading day is
   before today was settled by the exchange (section 9): `_carry_contracts` drops it from
   the carry before the preflight, so nothing looks it up in today's master contract.
@@ -30,7 +33,7 @@ Days are IST trading days, amounts rupees, quantities signed whole units.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -136,9 +139,12 @@ def read_carry(journal: Journal, names: Sequence[str], day: dt.date, mode: Mode)
     return CarryAtStart(day, mode, carried, other, superseded=superseded)
 
 
-def capital_refusals(carry: CarryAtStart, capitals: Mapping[str, float]) -> list[str]:
+def capital_refusals(
+    carry: CarryAtStart, capitals: Mapping[str, float], *, by_name: bool = False
+) -> list[str]:
     """A refusal for each carried strategy whose `capitals` entry (rupees, by name) is not
-    the capital its record was entered with (module docstring)."""
+    the capital its record was entered with (module docstring); `by_name` when the call
+    gave `capital=` as a dict, whose advice then names the strategy."""
     refusals = []
     for name, carried in carry.carried.items():
         saved = float(carried.record.carried["account"]["capital_rupees"])
@@ -148,9 +154,57 @@ def capital_refusals(carry: CarryAtStart, capitals: Mapping[str, float]) -> list
                 f"{name}: what it carries from {carried.record.day} was entered with "
                 f"capital={_amount(saved)}, and this start passes capital={_amount(given)}: "
                 "the engine continues a carried position only with the capital it was "
-                f"entered with, so start it with capital={_amount(saved)}"
+                f"entered with, so {_capital_advice(name, saved, by_name)}"
             )
     return refusals
+
+
+def restart_capital_refusals(
+    journal: Journal,
+    day: dt.date,
+    capitals: Mapping[str, float],
+    *,
+    by_name: bool = False,
+    carried: Collection[str] = (),
+) -> list[str]:
+    """A refusal for each strategy of a same-day restart whose `capitals` entry (rupees, by
+    name) is not the capital its save of trading `day` was made with (the lead's ruling
+    N5d-7): the engine restores a strategy's day only into a session of the same capital,
+    so the start is refused before anything is opened or sent, as for a carry. A strategy
+    with no save of the day, or one of `carried` (judged by `capital_refusals`), is not
+    judged here; `by_name` as for `capital_refusals`. Raises JournalError when the journal
+    cannot be read."""
+    refusals = []
+    for name, given in capitals.items():
+        if name in carried:
+            continue
+        saved = _saved_capital(journal.rms_state(name, day=day))
+        if saved is not None and abs(saved - given) >= _PAISA:
+            refusals.append(
+                f"{name}: its earlier start today ({day}) used capital={_amount(saved)}, and "
+                f"this start passes capital={_amount(given)}: a restart continues a "
+                "strategy's day only with the capital it started the day with, so "
+                f"{_capital_advice(name, saved, by_name)}"
+            )
+    return refusals
+
+
+def _saved_capital(state: Mapping[str, Any] | None) -> float | None:
+    """The capital (rupees) a strategy's save was made with, or None for no save or one
+    that does not say (the kernel's restore then refuses it in its own words)."""
+    if state is None:
+        return None
+    try:
+        return float(state["live_state"]["account"]["capital_rupees"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _capital_advice(name: str, rupees: float, by_name: bool) -> str:
+    """What to start strategy `name` with: `capital=` one value, or its entry of a dict."""
+    if by_name:
+        return f'start it with "{name}": {_amount(rupees)} in the capital= dict'
+    return f"start it with capital={_amount(rupees)}"
 
 
 def preflight_terms(carry: CarryAtStart, spec: Any) -> dict[str, Any]:
@@ -174,13 +228,17 @@ class CarriedReference:
     N5a-1 (3)): the journal's GTT `seq`, its leg (symbol, exchange, product), the leg's
     signed `units` at the broker read at the close at `read_ns` (UTC ns), and whether the
     close's read confirmed the GTT resting (`confirmed`: else the first read of the GTT
-    book today judges it)."""
+    book today judges it). `own` is what the session's own orders had filled on the leg
+    then, as the order path counts them now: 0 across days (it follows today's orders
+    only); a same-day restart's reference from a save of the day gives its count
+    (`_restart_references`)."""
 
     seq: int
     leg: tuple[str, str, str]
     units: int
     read_ns: int
     confirmed: bool
+    own: int = 0
 
 
 def gtt_seqs(record: DayClose) -> dict[int, int]:
@@ -248,6 +306,7 @@ __all__ = [
     "Superseded",
     "capital_refusals",
     "carried_references",
+    "restart_capital_refusals",
     "gtt_seqs",
     "preflight_terms",
     "read_carry",

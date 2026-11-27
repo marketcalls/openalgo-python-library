@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .._layout import NANOS_PER_SECOND
+from .._products import OVERNIGHT_PRODUCTS
 from ..errors import LiveError
 from ._broker_units import strategy_units
 from ._carry_start import CarryAtStart
@@ -53,7 +54,8 @@ from ._order_book import Resolved
 from ._reconcile_rules import Kind, LegBooks, RestartKind, judge, leg_books, restart_kind
 from ._reconcile_rules import unexplained_by as unexplained_units
 from ._restart_carried import carried_units, carried_verdict, gone_moves
-from ._restart_groups import judge_group
+from ._restart_fired import fired_verdict, saved_moves
+from ._restart_groups import UNEXPLAINED_FLAT_ADVICE, judge_group
 from ._restart_stops import alert_missing_stops
 from ._session_saved import Saved, another_instrument, read_saved
 from ._types import LOGGER_NAME, AlertKind
@@ -71,6 +73,7 @@ START_BOOKS_RETRY_S = 2.0
 START_POLL_S = 0.5
 #: The generation of the start's book reads (the reconciler numbers its own from 1).
 _START_GENERATION = 0
+
 
 _NS = NANOS_PER_SECOND
 
@@ -104,7 +107,9 @@ class _Found:
     """One strategy before it is judged: its spec, saved state, the books of its
     instrument (readable), the broker's units in them and its journal position; for a leg
     carried from an earlier day, its carried GTTs' moves by firing that the start's read
-    found fired or gone (`_restart_carried.gone_moves`; None for a leg not carried)."""
+    found fired or gone (`_restart_carried.gone_moves`; None for a leg not carried); for a
+    CNC or NRML leg saved today, its saved GTTs' moves by firing the start's read found
+    fired or gone (`_restart_fired.saved_moves`; None for any other)."""
 
     spec: Any
     saved: Saved | None
@@ -112,6 +117,7 @@ class _Found:
     broker_units: int
     journal_units: int
     moves: frozenset[int] | None = None
+    fired: frozenset[int] | None = None
 
 
 @dataclass(frozen=True)
@@ -261,8 +267,11 @@ def judge_start(
         carried = None if saved is not None else carried_units(carry, each)
         units = _journal_units(saved, journal, day, leg) if carried is None else carried
         moves = None if carried is None else gone_moves(carry, each.name, start.deferred)
+        fired = None
+        if saved is not None and each.product in OVERNIGHT_PRODUCTS:
+            fired = saved_moves(saved, start.deferred)
         broker = strategy_units(each.product, units, leg.units)
-        found[each.name] = _Found(each, saved, leg, broker, units, moves)
+        found[each.name] = _Found(each, saved, leg, broker, units, moves, fired)
     legs: dict[str, LegStart] = {}
     refused: list[str] = []
     named = ((s.name, s.symbol, s.exchange, s.product) for s in spec.strategies)
@@ -292,6 +301,8 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
     judged = (restart_kind(units, broker, unexplained), judge(units, broker, unexplained))
     if found.moves is not None:
         judged = carried_verdict(units, broker, judged, found.moves)
+    elif found.fired is not None:
+        judged = fired_verdict(units, broker, judged, found.fired)
     verdict, kind = judged
     start = LegStart(found.saved, units, broker, leg, verdict, kind)
     if verdict is RestartKind.UNKNOWN_POSITION:
@@ -303,8 +314,8 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
     if verdict is RestartKind.UNEXPLAINED_FLAT:
         return [start], (
             f"the journal holds {units} units of {each.symbol} {each.exchange} for "
-            f"{each.name}, OpenAlgo's books show none and no trade explains it: check the "
-            "account in OpenAlgo"
+            f"{each.name}, OpenAlgo's books show none and no trade explains it. "
+            f"{UNEXPLAINED_FLAT_ADVICE}"
         )
     return [start], None
 

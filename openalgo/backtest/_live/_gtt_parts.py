@@ -19,6 +19,7 @@ from ._gtt_follow import GttFollower
 from ._gtt_reads import GttReader
 from ._gtt_send import GttSender
 from ._order_rate import RateBudget
+from ._restart_references import saved_references
 from ._types import AlertsLike, GuardLike, Now, Sleep
 from ._worker_news import NewsHandover
 from ._worker_queue import WorkerQueue
@@ -47,8 +48,10 @@ def gtt_parts(
     """The GTT sender of an order worker and the follower it holds (module docstring),
     through `client` (the orders client), for the session of trading `day`, whose GTTs
     carried from an earlier day take their references from the day-close records
-    (`_carry_start.carried_references`). Raises JournalError when the journal's GTTs or
-    records cannot be read."""
+    (`_carry_start.carried_references`), and whose GTTs of a same-day restart take theirs
+    from the day's saves (`_restart_references.saved_references`, with `path`'s own fills,
+    restored already). Raises JournalError when the journal's GTTs or records cannot be
+    read."""
     reader = GttReader(
         client,
         guard=guard,
@@ -66,7 +69,9 @@ def gtt_parts(
         market_open=market_open,
         busy=lambda: path.silent_since_ns is not None,
     )
-    follower.restore(carried_references(journal, day))
+    follower.restore(
+        [*carried_references(journal, day), *saved_references(journal, day, path.own_fills)]
+    )
     news.unknown_order = follower.order_seen
     calls = GttCalls(client, path=path, guard=guard, budget=budget, sleep=sleep, now=now)
     return GttSender(

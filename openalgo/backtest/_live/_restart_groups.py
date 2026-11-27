@@ -33,6 +33,18 @@ from ._groups import InstrumentGroup
 from ._reconcile_allocate import allocate
 from ._reconcile_rules import Kind, RestartKind, Trade, unexplained_by
 
+#: What a trader does when a position the journal holds is gone from OpenAlgo's books with
+#: no trade to explain it (16-session-design 5.5: the restart cannot tell a position book
+#: that lags from a close outside the session, so it resumes nothing). A CNC or NRML leg is
+#: never refused so (20-positional-live 7.3, `_restart_fired`).
+UNEXPLAINED_FLAT_ADVICE = (
+    "The restart cannot tell a position book that lags from a position closed outside the "
+    "session, so it resumes none of the session's strategies: check the position, order "
+    "and trade books in OpenAlgo and start again once they show the position. If it was "
+    "closed outside the session, close the session's other positions too and start under "
+    "another account name (account=), since today's journal keeps the position"
+)
+
 
 @dataclass(frozen=True)
 class GroupStart:
@@ -84,10 +96,9 @@ def judge_group(
         each = ", ".join(f"{name} {held}" for name, held in zip(names, units, strict=True))
         refusal = (
             f"the journal holds {total} units of {where} for {who} together ({each}), "
-            "OpenAlgo's books show none and no trade explains it: check the account in "
-            "OpenAlgo"
+            f"OpenAlgo's books show none and no trade explains it. {UNEXPLAINED_FLAT_ADVICE}"
         )
     return GroupStart(verdict, kind, figure, refusal)
 
 
-__all__ = ["GroupStart", "judge_group"]
+__all__ = ["UNEXPLAINED_FLAT_ADVICE", "GroupStart", "judge_group"]

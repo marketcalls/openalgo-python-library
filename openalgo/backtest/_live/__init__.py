@@ -66,7 +66,9 @@ does around each), `_venue_children` and `_order_children` (a fired GTT's child 
 as an order, in the venue map and on the order path), `_stops_gtt` (a CNC or NRML
 leg's stop GTT as the stops supervisor sees it), `_reconcile_guard_gtt` (the exit guard's
 rules for a leg's GTT calls) and `_session_restore_gtts` (the GTTs a same-day restart
-takes back); the end of the day is
+takes back; a leg a GTT that fired while no session ran explains is judged by
+`_restart_fired`, and the follower takes the day's saves' references from
+`_restart_references`); the end of the day is
 `_session_day_end`, the legs carried past the close and their day-close records
 `_session_carry`, and the worker's GTT requests `_worker_gtts`. What a start continues
 from earlier days (20-positional-live 4; unit N5a) is read by `_carry_open` (with

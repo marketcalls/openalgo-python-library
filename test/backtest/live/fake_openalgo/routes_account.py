@@ -129,7 +129,8 @@ def gttorderbook(venue: Venue, payload: dict[str, Any]) -> Answer:
         words = {"status": [f"Must be one of: {', '.join(GTT_BOOK_STATUSES)}."]}
         return {"status": "error", "message": words}, 400
     book = venue.book
-    rows = gtt_rows(list(book.gtts.values()), book.mode, status=status, history=venue.gtt_history)
+    history = venue.sandbox_gtt_history if book.mode is Mode.SANDBOX else venue.gtt_history
+    rows = gtt_rows(list(book.gtts.values()), book.mode, status=status, history=history)
     if venue.mode is Mode.SANDBOX:
         return {"status": "success", "data": venue.hidden.shown(GTT_BOOK, rows), **_ANALYZE}, 200
     if not venue.gtt_supported:
