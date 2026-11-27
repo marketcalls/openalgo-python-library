@@ -10,6 +10,13 @@ leg's stop order apply to its stop GTT:
   and that exit would be held), so the GTT stays at the broker protecting what it holds
   and the exit waits in the engine for the cancel's answer. A GTT order of the strategy
   placed against its position is held as an entry against it is.
+- **Awaiting a read** (and not guarded): a stop GTT placed, or modified to more units than
+  rest, is held until the read compares the leg (the review of unit N5d, round 2). A
+  restart whose start books no longer describe a leg, or whose GTT entry the start found
+  fired or gone, cannot tell yet whether the account holds the units the engine takes on
+  (a fill applied after the start's read, sold by hand before it): a GTT rests overnight
+  until it is triggered, so it is never placed for units the books have not shown. A day
+  stop order placed again is not held: it ends with the day.
 - **Guarded**: a stop GTT placed again, or modified to more units than rest, beyond the
   room (`_reconcile_rules.exit_room`) is held, as a stop order placed again is: with CNC
   its child would sell the user's own holdings, with NRML it would take the position
@@ -69,8 +76,10 @@ def gtt_holds(
     if request.action is GttAction.CANCEL:
         return engine != 0
     if broker is None:
-        # A stop placed again rests until triggered: only a guarded leg's is held.
-        return False
+        # Awaiting a read: a place, or a modify for more units than rest, waits for it.
+        if request.action is GttAction.PLACE:
+            return True
+        return request.quantity > _resting_units(trader, request)
     room = exit_room(engine, broker)
     if request.action is GttAction.MODIFY and request.quantity <= _resting_units(trader, request):
         # A trail or a cut moves a GTT already resting for its units: it goes only within

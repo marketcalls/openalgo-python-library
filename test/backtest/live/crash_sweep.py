@@ -43,11 +43,15 @@ flagged price_unverified; no fill adopted from another order's trade, since no o
 order trades); entries locked exactly with an alert (a reconciliation or GTT lock comes
 with an ERROR or RECONCILE_MISMATCH alert naming the strategy, with no such lock the
 engine's units equal the broker's, and with nothing done outside the session no
-reconciliation lock stands while they are equal); and every order working and GTT resting at the
-broker is followed by the session (the journal's open orders and GTTs) or named in its
+reconciliation lock stands while they are equal, nor a lock of a GTT whose fate is unknown
+while every GTT of the strategy rests followed); and every order working and GTT resting at
+the broker is followed by the session (the journal's open orders and GTTs) or named in its
 lines. A start refused is a finding too, unless the scenario's crash point makes the
-refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `FLAT_REFUSAL` and
-`AMBIGUOUS_REFUSAL`).
+refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and
+`FLAT_REFUSAL` when its words name each order of the strategy still working at the
+broker, which a refused start leaves there). The session invariants of 16-session-design
+7.1 run too; after a sale by hand that the next day's start finds settled (`SETTLED`), the
+sum rule is waived: the strategy starts flat, and no kernel holds the earlier day's fills.
 
 Times are UTC nanoseconds on the fake's clock, prices rupees, quantities units.
 """
@@ -60,6 +64,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from carry_samples import DAY1, DAY2, FUTURE, FUTURE_LOT, journal_of, list_future, on, to_day
 from daily_samples import daily_world
 from fake_openalgo import rest as rest_module
@@ -69,6 +74,7 @@ from session_invariants import InvariantBroken, assert_session_invariants
 from session_samples import NS, StopFlag
 
 import openalgo.backtest as bt
+from openalgo.backtest._live._journal_gtt_rows import GttState
 from openalgo.backtest._live._venue_children import missed_child_id
 from openalgo.backtest._live.journal import Journal
 from openalgo.backtest.errors import LiveError, PreflightError
@@ -108,7 +114,8 @@ VENUE_CALLS = (
 #: The locks that mean the session could not tell something: a reconciliation mismatch and
 #: a GTT whose fate is unresolved.
 RECONCILIATION = "reconciliation"
-CANNOT_TELL = frozenset({RECONCILIATION, "gtt_unresolved"})
+GTT_UNRESOLVED = "gtt_unresolved"
+CANNOT_TELL = frozenset({RECONCILIATION, GTT_UNRESOLVED})
 #: The words of the one refusal of a start the design makes after a crash (unit N5c, the
 #: lead's ruling D5): the next day's start, when an order still worked at a crash before
 #: the day-close record and the books show units its last save and the journal's updates
@@ -123,6 +130,10 @@ FLAT_REFUSAL = "OpenAlgo's books show none and no trade explains it"
 #: crash lost) the order book cannot tell apart from the sale by hand, which has its very
 #: shape (16-session-design 5.5): kept after a sale by hand too.
 AMBIGUOUS_REFUSAL = "cannot be told apart in the order book from"
+#: The banner's words of a strategy whose earlier day's session, which stopped without its
+#: day-close record, the books show settled by hand: it starts flat
+#: (`_carry_unrecorded.Unrecorded.settled`).
+SETTLED = "with no day-close record is closed at the broker"
 #: How long each continuation runs, seconds, and the wait before a same-day restart.
 SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
 #: After a crash, when a sale by hand is made (seconds; before the restart), and how far the
@@ -440,6 +451,38 @@ def run_first(sweep: Sweep) -> Any:
         return None
 
 
+def crashed_at(
+    make_fake_openalgo: Any,
+    folder: Any,
+    name: str,
+    leg: Leg,
+    analyzer: bool,
+    history: bool,
+    event: str,
+    *,
+    after: str | None = None,
+) -> tuple[Sweep, Any]:
+    """Scenario `name` on `leg` in `folder`, its process ended at the first `event` (a
+    crash point, as `CrashPoints` names it) after the first event `after` (None: from the
+    window's start), found by a recording run on a world of its own: the crashed sweep,
+    whose hooks stay installed, and their `pytest.MonkeyPatch`, which the caller undoes
+    (`patch.undo()`) once the continuation is checked."""
+    scenario = next(s for s in SCENARIOS if s.name == name)
+    shape = {"analyzer": analyzer, "history": history}
+    with pytest.MonkeyPatch.context() as patch:
+        recorded = build(
+            make_fake_openalgo, patch, folder / "r", scenario, leg, **shape, target=None
+        )
+        assert run_first(recorded) is not None
+        events = [seen for seen, _ in recorded.points.seen]
+        start = 0 if after is None else events.index(after) + 1
+        target = events.index(event, start)
+    patch = pytest.MonkeyPatch()
+    sweep = build(make_fake_openalgo, patch, folder / "c", scenario, leg, **shape, target=target)
+    assert run_first(sweep) is None
+    return sweep, patch
+
+
 def continue_same_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
     """The same day's restart, `RESTART_AFTER_S` after the crash, run for `SAME_DAY_RUN_S`,
     the leg `sold_by_hand` first when asked (module docstring). Returns its outcome, or the
@@ -538,9 +581,18 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     (or the error that refused it), `alerted` the texts of the runs' ERROR and
     RECONCILE_MISMATCH alerts: each one broken, in words, none when all hold."""
     if isinstance(outcome, Exception):
-        if _decided(outcome) or _flat_refused(sweep, outcome):
+        if _decided(outcome) or _ambiguous(sweep, outcome):
             return []
+        if _flat_refused(sweep, outcome):
+            return _working_named(sweep, outcome)
         return [f"the start was refused: {outcome}"]
+    if sweep.sold_by_hand and any(SETTLED in line for line in sweep.world.lines):
+        # The sale by hand closed what the earlier day's session held and the strategy
+        # started flat: no kernel holds that day's own fills, which the sum rule (I4) takes
+        # an earlier run's kernels to hold.
+        sweep.world.trace.waive(
+            "the sum rule", "an earlier day's units were sold by hand and the start began flat"
+        )
     broken: list[str] = []
     broken += _one_stop_gtt(sweep)
     broken += _gtts_within(sweep)
@@ -564,12 +616,36 @@ def _decided(error: Exception) -> bool:
 
 def _flat_refused(sweep: Sweep, error: Exception) -> bool:
     """Whether a refused start is one a sale by hand makes the design's: the same-day
-    refusal of a leg whose stop is a day stop order (`FLAT_REFUSAL`), or of an unanswered
-    order the sale cannot be told apart from (`AMBIGUOUS_REFUSAL`)."""
-    if not sweep.sold_by_hand:
-        return False
+    refusal of a leg whose stop is a day stop order (`FLAT_REFUSAL`)."""
     day_stop = dict(sweep.scenario.options).get("positional_stops") == "rearm_daily"
-    return (day_stop and FLAT_REFUSAL in str(error)) or AMBIGUOUS_REFUSAL in str(error)
+    return sweep.sold_by_hand and day_stop and FLAT_REFUSAL in str(error)
+
+
+def _ambiguous(sweep: Sweep, error: Exception) -> bool:
+    """Whether a refused start is the refusal of an unanswered order a sale by hand cannot
+    be told apart from (`AMBIGUOUS_REFUSAL`), which the sale makes the design's."""
+    return sweep.sold_by_hand and AMBIGUOUS_REFUSAL in str(error)
+
+
+def _working_named(sweep: Sweep, error: Exception) -> list[str]:
+    """A refused start sends nothing, so the leg's day stop works on at the broker after a
+    sale by hand, for units the account no longer holds: the refusal names each order of
+    the strategy still working, and then 7.1's checks of what works at the broker
+    (`exits within the position`, `no orphan`) are waived for the world, as the refusal
+    leaves it to the trader."""
+    fake, name = sweep.world.fake, sweep.strategy.__name__
+    working = [
+        order.order_id
+        for order in fake.orders(fake.mode)
+        if order.strategy == name and order.status in ("open", "trigger pending")
+    ]
+    unnamed = [order_id for order_id in working if order_id not in str(error)]
+    if unnamed:
+        return [f"the refusal names no working order of {', '.join(unnamed)}: {error}"]
+    reason = "a refused start sends nothing: the stop order its words name works on"
+    sweep.world.trace.waive("exits within the position", reason)
+    sweep.world.trace.waive("no orphan", reason)
+    return []
 
 
 def _one_stop_gtt(sweep: Sweep) -> list[str]:
@@ -641,7 +717,33 @@ def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str
         # Nothing was done outside the session: a mismatch lock with the books agreeing
         # with the engine is a lock taken when everything could be told.
         return [f"entries locked as a mismatch while the engine and the broker hold {engine}"]
+    if GTT_UNRESOLVED in locked and not sweep.sold_by_hand and not _unresolved(sweep):
+        # Likewise a lock of a GTT whose fate is unknown while every GTT of the strategy is
+        # one the session follows resting at the broker (the review of unit N5d, round 2).
+        return [f"entries locked as {GTT_UNRESOLVED} while every GTT of {name} rests followed"]
     return []
+
+
+def _unresolved(sweep: Sweep) -> list[str]:
+    """The GTTs of the strategy whose fate the session cannot tell at the end: one of the
+    journal not ended that is bound to no trigger ID or does not rest (fired with its child
+    not resolved, a modify or cancel under way), and one resting at the broker that the
+    journal does not follow."""
+    world, name = sweep.world, sweep.strategy.__name__
+    fake = world.fake
+    with journal_of(world) as journal:
+        open_gtts = [gtt for gtt in journal.open_gtts() if gtt.strategy == name]
+    resting = (GttState.PLACED, GttState.ACTIVE)
+    unresolved = [
+        f"g{gtt.gtt_id}" for gtt in open_gtts if gtt.trigger_id is None or gtt.state not in resting
+    ]
+    followed = {gtt.trigger_id for gtt in open_gtts}
+    unresolved += [
+        gtt.trigger_id
+        for gtt in fake.gtts(fake.mode)
+        if gtt.active and gtt.strategy == name and gtt.trigger_id not in followed
+    ]
+    return unresolved
 
 
 def _followed(sweep: Sweep) -> list[str]:
@@ -697,6 +799,7 @@ __all__ = [
     "continue_next_day_sold_by_hand",
     "continue_same_day",
     "continue_sold_by_hand",
+    "crashed_at",
     "run_first",
     "sell_by_hand",
     "strategy_of",

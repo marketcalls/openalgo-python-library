@@ -31,7 +31,9 @@ A CNC or NRML leg saved today counts the fills of its GTTs' children the journal
 after the save, and its fall toward a GTT the start found fired or gone resumes it; any
 other fall of a leg whose stop is a GTT is a mismatch that locks its entries, never a
 refusal, while one under `positional_stops="rearm_daily"` the books show flat is refused as
-an MIS leg is (`_restart_fired`).
+an MIS leg is; one resumed with a GTT entry the start found fired or gone, whose move the
+broker's units do not show in full, awaits a read (`LegStart.awaits_read`,
+`_restart_fired`).
 An instrument several strategies share is judged as one, the sum of its members' journal
 positions against the broker's net (`_restart_groups`, 18-multi-strategy 4.10). A resumed
 leg whose saved stop does not work in the order book is an ERROR alert now
@@ -58,9 +60,9 @@ from ._order_book import Resolved
 from ._reconcile_rules import Kind, LegBooks, RestartKind, judge, leg_books, restart_kind
 from ._reconcile_rules import unexplained_by as unexplained_units
 from ._restart_carried import carried_units, carried_verdict, gone_moves
-from ._restart_fired import fired_verdict, saved_gtts
+from ._restart_fired import fired_verdict, saved_gtts, unseen_entry
 from ._restart_groups import UNEXPLAINED_FLAT_ADVICE, judge_group
-from ._restart_stops import alert_missing_stops
+from ._restart_stops import alert_missing_stops, working_stop_words
 from ._session_saved import Saved, another_instrument, read_saved
 from ._types import LOGGER_NAME, AlertKind
 from ._worker_queue import ReadBooks
@@ -94,7 +96,9 @@ class LegStart:
     """One strategy at the start: its saved state (None: nothing saved today), its journal
     position, the broker's units, the books of its instrument, how the restart judged it
     and, for a difference, how the reconciler would (`_reconcile_rules.Kind`); for a
-    member of a shared instrument, the group it was judged with (`group`, None alone)."""
+    member of a shared instrument, the group it was judged with (`group`, None alone);
+    whether it resumes awaiting a read (`awaits_read`: a GTT entry the start found fired
+    or gone, `_restart_fired.unseen_entry`)."""
 
     saved: Saved | None
     journal_units: int
@@ -103,6 +107,7 @@ class LegStart:
     restart: RestartKind
     kind: Kind = Kind.AGREE
     group: GroupFigure | None = None
+    awaits_read: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,7 +117,9 @@ class _Found:
     carried from an earlier day, its carried GTTs' moves by firing that the start's read
     found fired or gone (`_restart_carried.gone_moves`; None for a leg not carried); for a
     CNC or NRML leg saved today, its saved GTTs' moves by firing the start's read found
-    fired or gone (`_restart_fired.saved_gtts`; None for any other)."""
+    fired or gone (`_restart_fired.saved_gtts`; None for any other), and those of its GTT
+    entries (`entries`); what a refusal of it as flat says of its saved stop order still
+    working (`working_stop`, `_restart_stops.working_stop_words`)."""
 
     spec: Any
     saved: Saved | None
@@ -121,6 +128,8 @@ class _Found:
     journal_units: int
     moves: frozenset[int] | None = None
     fired: frozenset[int] | None = None
+    entries: tuple[int, ...] = ()
+    working_stop: str = ""
 
 
 @dataclass(frozen=True)
@@ -270,13 +279,15 @@ def judge_start(
         carried = None if saved is not None else carried_units(carry, each)
         units = _journal_units(saved, journal, day, leg) if carried is None else carried
         moves = None if carried is None else gone_moves(carry, each.name, start.deferred)
-        fired = None
+        fired: frozenset[int] | None = None
+        entries: tuple[int, ...] = ()
         if saved is not None and each.product in OVERNIGHT_PRODUCTS:
             gtts = saved_gtts(saved, journal, day, each.name, leg, start.deferred)
-            units, fired = units + gtts.fallen, gtts.moves
+            units, fired, entries = units + gtts.fallen, gtts.moves, gtts.entries
             own |= gtts.children
         broker = strategy_units(each.product, units, leg.units)
-        found[each.name] = _Found(each, saved, leg, broker, units, moves, fired)
+        stop = working_stop_words(saved, journal, leg)
+        found[each.name] = _Found(each, saved, leg, broker, units, moves, fired, entries, stop)
     own = frozenset(own)
     legs: dict[str, LegStart] = {}
     refused: list[str] = []
@@ -310,7 +321,8 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
     elif found.fired is not None:
         judged = fired_verdict(units, broker, judged, found.fired, stop_gtt=each.stop_gtt)
     verdict, kind = judged
-    start = LegStart(found.saved, units, broker, leg, verdict, kind)
+    awaits = verdict is RestartKind.RESUME and unseen_entry(units, broker, found.entries)
+    start = LegStart(found.saved, units, broker, leg, verdict, kind, awaits_read=awaits)
     if verdict is RestartKind.UNKNOWN_POSITION:
         return [start], (
             f"OpenAlgo's books show {broker} units of {each.symbol} {each.exchange}, which "
@@ -320,8 +332,8 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
     if verdict is RestartKind.UNEXPLAINED_FLAT:
         return [start], (
             f"the journal holds {units} units of {each.symbol} {each.exchange} for "
-            f"{each.name}, OpenAlgo's books show none and no trade explains it. "
-            f"{UNEXPLAINED_FLAT_ADVICE}"
+            f"{each.name}, OpenAlgo's books show none and no trade explains it"
+            f"{found.working_stop}. {UNEXPLAINED_FLAT_ADVICE}"
         )
     return [start], None
 
@@ -337,6 +349,10 @@ def _judge_shared(
     units = {m.spec.name: m.journal_units for m in members}
     opened = {m.spec.name: None if m.saved is None else m.saved.opened_ns for m in members}
     group_start = judge_group(group, units, members[0].broker_units, external, adopted, opened)
+    moves = [move for m in members for move in m.entries]
+    unseen = group_start.restart is RestartKind.RESUME and unseen_entry(
+        sum(units.values()), members[0].broker_units, moves
+    )
     starts = [
         LegStart(
             m.saved,
@@ -346,6 +362,7 @@ def _judge_shared(
             group_start.restart,
             group_start.kind,
             group_start.figure,
+            awaits_read=unseen and bool(m.entries),
         )
         for m in members
     ]

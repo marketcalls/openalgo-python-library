@@ -39,6 +39,7 @@ from crash_sweep import (
     check,
     continue_next_day_sold_by_hand,
     continue_sold_by_hand,
+    crashed_at,
     run_first,
 )
 from fake_openalgo.fixtures import *  # noqa: F403
@@ -136,47 +137,38 @@ def test_after_a_sale_by_hand_the_next_days_start_sends_nothing_for_units_not_he
 
 
 @MODES
+@LEGS
 def test_a_rearm_daily_leg_sold_by_hand_still_refuses_the_same_days_restart(
-    make_fake_openalgo, monkeypatch, tmp_path, analyzer
+    make_fake_openalgo, monkeypatch, tmp_path, analyzer, leg
 ):
-    # The day stop (an SL-M for 10) works on at the broker after the sale: the refused
-    # start sends nothing, and its words tell the trader to check the books.
-    sweep = stopped(make_fake_openalgo, monkeypatch, tmp_path, "rearm", CNC, analyzer, True)
+    # The day stop (an SL-M for the leg's units) works on at the broker after the sale: the
+    # refused start sends nothing, and its words name that stop, which a trigger would
+    # fill for units the account no longer holds (with NRML, a short), and tell the trader
+    # to cancel it and check the books.
+    sweep = stopped(make_fake_openalgo, monkeypatch, tmp_path, "rearm", leg, analyzer, True)
     sweep.world.trace.waive("exits within the position", "a refused start sends nothing")
     sweep.world.trace.waive("no orphan", "a refused start sends nothing: the day stop works on")
     restart_ns = sweep.world.fake.clock.now() + RESTART_AFTER_S * NS
 
     refused = continue_sold_by_hand(sweep)
 
+    fake = sweep.world.fake
+    (stop,) = [o for o in fake.orders(fake.mode) if o.status == "trigger pending"]
+    assert (stop.price_type, stop.action, stop.quantity) == ("SL-M", "SELL", leg.units)
     assert isinstance(refused, LiveError)
     assert str(refused) == (
-        "the start cannot resume: the journal holds 10 units of SBIN NSE for "
-        "SweepCncRearm, OpenAlgo's books show none and no trade explains it. The restart "
-        "cannot tell a position book that lags from a position closed outside the session, "
-        "so it resumes none of the session's strategies: check the position, order and "
-        "trade books in OpenAlgo and start again once they show the position. If it was "
-        "closed outside the session, close the session's other positions too and start "
-        "under another account name (account=), since today's journal keeps the position"
+        f"the start cannot resume: the journal holds {leg.units} units of {leg.symbol} "
+        f"{leg.exchange} for {sweep.strategy.__name__}, OpenAlgo's books show none and no "
+        f"trade explains it; its stop order {stop.order_id} (SL-M SELL {leg.units}) still "
+        "works at the broker: cancel it in OpenAlgo, since a trigger would sell "
+        f"{leg.units} units the books do not show held. The restart cannot tell a position "
+        "book that lags from a position closed outside the session, so it resumes none of "
+        "the session's strategies: check the position, order and trade books in OpenAlgo "
+        "and start again once they show the position. If it was closed outside the "
+        "session, close the session's other positions too and start under another account "
+        "name (account=), since today's journal keeps the position"
     )
     assert sent_since(sweep, restart_ns) == []
-
-
-def crashed_at(make_fake_openalgo, tmp_path, leg, analyzer, history, event):
-    """The sweep's entry scenario on `leg`, its process ended at the first `event` (a crash
-    point of `crash_sweep`), on a world of its own whose hooks stay installed: the sweep
-    and its patches, to be undone by the caller (`patch.undo()`)."""
-    scenario = next(s for s in SCENARIOS if s.name == "entry")
-    shape = {"analyzer": analyzer, "history": history}
-    with pytest.MonkeyPatch.context() as patch:
-        recorded = build(
-            make_fake_openalgo, patch, tmp_path / "r", scenario, leg, **shape, target=None
-        )
-        assert run_first(recorded) is not None
-        target = [name for name, _ in recorded.points.seen].index(event)
-    patch = pytest.MonkeyPatch()
-    sweep = build(make_fake_openalgo, patch, tmp_path / "c", scenario, leg, **shape, target=target)
-    assert run_first(sweep) is None
-    return sweep, patch
 
 
 @MODES
@@ -190,7 +182,7 @@ def test_a_stop_gtt_placed_at_the_crash_with_its_answer_lost_is_followed_and_not
     # books show the leg flat) but binds the GTT the broker holds, so the session follows
     # it and names it, and nothing is placed.
     sweep, patch = crashed_at(
-        make_fake_openalgo, tmp_path, leg, analyzer, history, "after placegttorder"
+        make_fake_openalgo, tmp_path, "entry", leg, analyzer, history, "after placegttorder"
     )
     try:
         restart_ns = sweep.world.fake.clock.now() + RESTART_AFTER_S * NS
@@ -213,7 +205,7 @@ def test_a_stop_gtt_whose_place_never_reached_the_broker_is_not_placed_after_a_s
     make_fake_openalgo, tmp_path, caplog, analyzer, history
 ):
     sweep, patch = crashed_at(
-        make_fake_openalgo, tmp_path, CNC, analyzer, history, "before placegttorder"
+        make_fake_openalgo, tmp_path, "entry", CNC, analyzer, history, "before placegttorder"
     )
     try:
         restart_ns = sweep.world.fake.clock.now() + RESTART_AFTER_S * NS
@@ -224,6 +216,46 @@ def test_a_stop_gtt_whose_place_never_reached_the_broker_is_not_placed_after_a_s
         assert not isinstance(outcome, Exception)
         assert sent_since(sweep, restart_ns) == []
         assert resting(sweep) == []
+        assert check(sweep, outcome, alerted(caplog)) == []
+    finally:
+        patch.undo()
+
+
+#: The crash points around the fire of a strategy's GTT entry (the sweep's gtt_entry
+#: scenario, sweep points 10, 13 and 16 on the CNC leg): (the event the process ends at,
+#: the event it first follows), by what the crash leaves.
+ENTRY_FIRE_CRASHES = {
+    "before the fire": ("write put_rms_state", "write set_gtt_state"),
+    "before its child is bound": ("write bind_gtt_child", None),
+    "after its child filled, before the save": ("write put_rms_state", "write record_update"),
+}
+
+
+@MODES
+@BOOKS
+@LEGS
+@pytest.mark.parametrize("crash", list(ENTRY_FIRE_CRASHES))
+def test_a_gtt_entry_filled_while_no_session_ran_and_sold_by_hand_gets_no_stop_gtt(
+    make_fake_openalgo, tmp_path, caplog, analyzer, history, leg, crash
+):
+    # The strategy's GTT entry fires and its child fills while the process is down (or
+    # after the crash's last save), and the units are sold by hand before the same day's
+    # restart. The account holds none of them: the restart places no stop GTT for the
+    # entry's units, and the strategy's entries are locked with an alert naming it.
+    event, after = ENTRY_FIRE_CRASHES[crash]
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "gtt_entry", leg, analyzer, history, event, after=after
+    )
+    try:
+        restart_ns = sweep.world.fake.clock.now() + RESTART_AFTER_S * NS
+        caplog.clear()
+
+        outcome = continue_sold_by_hand(sweep)
+
+        assert not isinstance(outcome, Exception)
+        assert sent_since(sweep, restart_ns) == []
+        assert resting(sweep) == []
+        assert "reconciliation" in locks(outcome, sweep.strategy.__name__)
         assert check(sweep, outcome, alerted(caplog)) == []
     finally:
         patch.undo()

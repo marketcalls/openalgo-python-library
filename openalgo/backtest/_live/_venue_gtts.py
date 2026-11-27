@@ -28,7 +28,9 @@ the style of the venue map's orders (`venue_map`).
   is about a kernel GTT only when it names the kernel's GTT id and the journal's GTT bound
   to it (`gtt_found`): kernel GTT ids start again at 1 with each kernel session, and the
   follower follows the journal's GTTs of every day. Each finding is kept as the GTT's
-  latest (`KernelGtt.finding`).
+  latest (`KernelGtt.finding`). A finding that a GTT ended about one the kernel holds
+  ended already (a restart confirmed its cancel by the journal, which the start's read
+  ended) changes nothing.
 - **A restart** and a GTT carried from an earlier day: `_venue_gtt_known.GttTakeBack`.
 
 A result call the kernel refuses (`VenueRefusalError`) is reported in the result
@@ -68,6 +70,8 @@ GTT_COMMANDS = frozenset({"place_gtt", "modify_gtt", "cancel_gtt"})
 #: `GTT_ENDS`).
 _ENDS = {GttEvent.EXPIRED: "expired", GttEvent.REJECTED: "rejected"}
 _ACTIONS = {"place_gtt": GttAction.PLACE, "modify_gtt": GttAction.MODIFY}
+#: The kernel's states of a GTT that ended without firing (the binding's `GTT_STATES`).
+_KERNEL_ENDED = frozenset({"Canceled", "Rejected", "VenueEnded", "Expired"})
 #: The kernel call of each answer that is one call alone.
 _CALLS = {
     GttAnswerKind.MODIFY_REFUSED: "apply_gtt_modify_refused",
@@ -292,6 +296,14 @@ class GttMap(GttTakeBack):
             return GttHandled(GttApplied.NOTHING)
         if event in (GttEvent.TRIGGERED, GttEvent.CHILD_MISSED):
             return self._triggered(known, outcome)
+        if event in (*_ENDS, GttEvent.ENDED_OUTSIDE) and self._ended(gtt_id):
+            logger.info(
+                "%s: GTT %s (%s) has ended in the engine already: nothing applied",
+                self._strategy,
+                outcome.trigger_id,
+                event.value,
+            )
+            return GttHandled(GttApplied.NOTHING)
         if event in _ENDS:
             refused = self._call(self._engine.apply_gtt_ended, gtt_id, _ENDS[event])
             return GttHandled(GttApplied.ENDED, refused=refused)
@@ -317,6 +329,11 @@ class GttMap(GttTakeBack):
 
     def _refused(self, gtt_id: int) -> None:
         self._engine.apply_gtt_refused(gtt_id)
+
+    def _ended(self, gtt_id: int) -> bool:
+        """Whether the kernel holds GTT `gtt_id` ended: neither at the venue nor fired."""
+        view = self._engine.gtt(gtt_id)
+        return view is not None and view["state"] in _KERNEL_ENDED
 
     def _released(self, known: KernelGtt) -> tuple[GttRequest, ...]:
         deferred, known.deferred = known.deferred, []

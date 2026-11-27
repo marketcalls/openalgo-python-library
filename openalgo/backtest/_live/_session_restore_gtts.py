@@ -22,7 +22,11 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
 - CancelPending, the journal's cancelled with the same terms: cancelled before the crash;
   taken back and confirmed (`apply_gtt_cancelled`), so the kernel goes on with what waited
   for the cancel (a target's exit). Left unsettled, that exit would never be sent, beside
-  a stop the broker no longer holds (review finding 5 of round 3 of unit N3b).
+  a stop the broker no longer holds (review finding 5 of round 3 of unit N3b). The same
+  for the journal's ended (the start's read of the GTT book found it ended without firing,
+  its cancel's answer lost at the crash: the review of unit N5d, round 2): the cancel's
+  aim is met, and the finding on its way to the loop changes nothing more
+  (`_venue_gtts`).
 - Requested, the journal's not placed (refused by the broker, or never reached it): placed
   again; a second refusal is answered as one (`apply_gtt_refused`: the leg is exited and
   entries locked for the day), and a transient one is placed.
@@ -137,7 +141,8 @@ def _ended(view: Mapping[str, Any], row: GttBinding) -> Settled:
     """What a restart does with the kernel's restored GTT `view` whose journal's GTT `row`
     has ended (module docstring's table)."""
     state = view["state"]
-    if state == "CancelPending" and row.state is GttState.CANCELLED and same_terms(view, row):
+    ended = row.state in (GttState.CANCELLED, GttState.ENDED)
+    if state == "CancelPending" and ended and same_terms(view, row):
         return Settled(Settle.CONFIRM_CANCEL)
     if state == "Requested" and row.state is GttState.NOT_PLACED:
         return Settled(Settle.PLACE)

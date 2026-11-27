@@ -33,7 +33,8 @@ again, since the kernel restores none (K4); a leg the start judged different fro
 broker locked from the start and, when other orders' trades explain the difference,
 adopted; the exit guard opened for a leg whose broker holds fewer units (a leg whose
 restored engine holds other units than the start judged waits for a fresh read instead:
-`Reconciler.differs_at_start`); a CNC or NRML leg's GTTs taken back by the journal
+`Reconciler.differs_at_start`, as does one whose GTT entry the start found fired or gone:
+`Reconciler.entry_fired_at_start`); a CNC or NRML leg's GTTs taken back by the journal
 (`_session_restore_gtts`, for a saved state of today: a carry's are taken back by
 `_carry_restore`, and a GTT its kernel places since, as a stop again, goes out once with
 the loop's commands); each leg with a position given its stop again (`protect`, R7:
@@ -296,6 +297,8 @@ def _after(session: Any, trader: Trader, leg: LegStart, restart: Restart) -> Non
     if leg.kind not in (Kind.AGREE, Kind.UNREADABLE):
         reconcile = session.reconcile
         reconcile.differs_at_start(trader, leg.kind, leg.journal_units, leg.books, leg.group)
+    if leg.awaits_read:
+        session.reconcile.entry_fired_at_start(trader)
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).

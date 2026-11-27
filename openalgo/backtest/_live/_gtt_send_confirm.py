@@ -250,10 +250,10 @@ class Confirmations:
 
     def _not_again(self, pending: Pending) -> None:
         """A settle of a place under way that may not place again (`place_again` False)
-        found no GTT of its shape (module docstring "Not placed again"): the journal's
-        place stays under way. A strategy's GTT entry is answered REFUSED, its entries
-        locked; a stop GTT is answered nothing, its place left to the exit guard, which
-        holds it until the books agree and then settles it again."""
+        found no GTT of its shape (module docstring "Not placed again"). A strategy's GTT
+        entry, its entries locked, is noted not placed in the journal and answered
+        REFUSED. A stop GTT's place stays under way in the journal and is answered nothing:
+        the exit guard holds the place, and settles it again once the books agree."""
         self._drop(pending)
         request = pending.request
         if request.purpose is Purpose.ENTRY:

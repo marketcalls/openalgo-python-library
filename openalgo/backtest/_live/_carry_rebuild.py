@@ -58,8 +58,9 @@ from ..calendar import Calendar
 from ..errors import ConfigError, LiveError
 from ._carry_books import BookReads
 from ._carry_fired import fired_after_save
-from ._carry_rebuild_gtts import GttContext, NamedWords, apply, unsent
+from ._carry_rebuild_gtts import GttContext, apply, unsent
 from ._carry_rebuild_record import add_record_parts
+from ._carry_rebuild_words import NamedWords
 from ._carry_start import BINDINGS_KEY
 from ._fill_ledger import FillLedger
 from ._journal_gtt_rows import GttState

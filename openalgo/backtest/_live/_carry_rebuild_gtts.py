@@ -14,7 +14,10 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
 
 - Requested, bound to a trigger ID: `apply_gtt_placed`, then its later fate. Under way (no
   trigger ID): nothing, it is carried on the terms asked and the next start settles the
-  place by the book.
+  place by the book. A strategy's GTT order under way is named an opening order still
+  working when the session stopped (`GttsApplied.opening`; the review of unit N5d, round
+  2): its place may have reached the broker, and it may have fired since, so the books
+  judge it as they judge an entry order that worked at the stop (`_carry_unrecorded`).
 - ModifyPending, modifying: nothing, carried on the terms asked. Resting on the
   modification's terms: `apply_gtt_modified`, then its later fate. Its replacement's
   place under way (a modify that could not be told, cancelled and placed again: the
@@ -70,13 +73,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._engine import call
+from ._carry_rebuild_words import NamedWords, gtt_name, under_way_words, unheard_words
 from ._fill_ledger import FillLedger
 from ._gtt_book import Seen
 from ._gtt_followed import ENDINGS
 from ._gtt_types import PRICE_UNVERIFIED
 from ._journal_gtt_rows import GttBinding, GttState
 from ._session_restore_gtts import same_terms
-from ._types import Purpose
 from ._venue_children import missed_child_id
 from .journal import Journal
 
@@ -99,10 +102,10 @@ class GttsApplied:
     nanoseconds), the journal's GTTs (their `seq`) that fired before the session stopped
     with their child not recorded (module docstring), which the record leaves out and its
     writing ends, and the words of each strategy GTT order's child bound with no word of
-    its fills, an opening order still working when the session stopped (the lead's ruling
-    N5d-5, a crash-point sweep's finding: `_carry_rebuild.Rebuilt.opening`), and the
-    journal's stop GTTs whose fire by the leg's fall it applied (`fell`), which the
-    record's writing ends too."""
+    its fills, or GTT order whose place was under way, an opening order still working when
+    the session stopped (the lead's ruling N5d-5, a crash-point sweep's finding:
+    `_carry_rebuild.Rebuilt.opening`), and the journal's stop GTTs whose fire by the leg's
+    fall it applied (`fell`), which the record's writing ends too."""
 
     applied: int = 0
     left: list[str] = field(default_factory=list)
@@ -178,9 +181,12 @@ def apply(
         if step is _Step.NEVER_SENT:
             continue
         if row is None or step is _Step.UNACCOUNTED:
-            done.unaccounted.append(f"{_name(view, row)}: {why}")
+            done.unaccounted.append(f"{gtt_name(view, row)}: {why}")
         elif step is _Step.UNDER_WAY:
-            done.left.append(f"{_name(view, row)}: {why}")
+            done.left.append(f"{gtt_name(view, row)}: {why}")
+            opening = under_way_words(view, row)
+            if opening is not None:
+                done.opening.append(opening)
         else:
             _answer(engine, view, row, done)
             _later(engine, view, row, context, done)
@@ -245,7 +251,7 @@ def _later(
     gtt_id = int(view["gtt_id"])
     if row.state is GttState.TRIGGERED:
         done.left.append(
-            f"{_name(view, row)}: it went from the GTT book after the save, its child not "
+            f"{gtt_name(view, row)}: it went from the GTT book after the save, its child not "
             "found: this start's read of the GTT book judges it"
         )
     elif row.state is GttState.FIRED:
@@ -264,7 +270,7 @@ def _later(
         view["state"] == "CancelPending" and row.state is GttState.CANCELLED
     ):
         why = f"the engine's was {view['state']} and the journal's says {row.state.value}"
-        done.unaccounted.append(f"{_name(view, row)}: {why}")
+        done.unaccounted.append(f"{gtt_name(view, row)}: {why}")
 
 
 def _child_fills(
@@ -286,7 +292,7 @@ def _child_fills(
     missed = row.trigger_id is not None and missed_child_id(row.trigger_id)
     if bound is None and row.state is GttState.TRIGGERED:
         done.left.append(
-            f"{_name(view, row)} fired before the session stopped, its child order not "
+            f"{gtt_name(view, row)} fired before the session stopped, its child order not "
             "recorded: the position is carried without that GTT, and this start's read of "
             "the books judges what the child filled"
         )
@@ -299,14 +305,17 @@ def _child_fills(
         call(engine.apply_fill, int(child), units, price, fired_ns, [PRICE_UNVERIFIED])
         done.applied += 1
         done.left.append(
-            f"{_name(view, row)}: it fired after the save with its child order not found: "
+            f"{gtt_name(view, row)}: it fired after the save with its child order not found: "
             f"its {row.terms.quantity} units are recorded at its limit, {price:.2f}, flagged "
             f"{PRICE_UNVERIFIED}"
         )
         return
     update = context.journal.last_update(bound.order_id, day=bound.day)
     if update is None:
-        _unheard(view, row, bound.order_id, done)
+        # A GTT order's child is an opening order the books judge (`_carry_unrecorded`).
+        opening = unheard_words(view, row, bound.order_id)
+        if opening is not None:
+            done.opening.append(opening)
         return
     done.latest_ns = max(done.latest_ns, update.ts_recv_ns)
     filled = round(float(order["filled_units"]))
@@ -322,19 +331,6 @@ def _child_fills(
     result = ledger.apply(update)
     if result.increment is not None or result.ended is not None:
         done.applied += 1
-
-
-def _unheard(view: Mapping[str, Any], row: GttBinding, order_id: str, done: GttsApplied) -> None:
-    """The bound child `order_id` of fired GTT `view` (journal GTT `row`) with no word of
-    what it filled: a strategy's GTT order's child, which buys or sells to open, is named
-    as an opening order of the save still working, which the books judge
-    (`_carry_unrecorded`); a stop GTT's is left to the start's read of the books."""
-    if row.purpose is Purpose.STOP:
-        return
-    terms = row.terms
-    done.opening.append(
-        f"{_name(view, row)}'s child order {order_id} ({terms.side} {terms.quantity} {row.symbol})"
-    )
 
 
 def _fell(
@@ -358,7 +354,7 @@ def _fell(
     done.applied += 1
     done.fell.append(row.seq)
     done.left.append(
-        f"{_name(view, row)}: it fired before the session stopped with its child order not "
+        f"{gtt_name(view, row)}: it fired before the session stopped with its child order not "
         f"recorded, and the books show the leg fallen by its units: its {row.terms.quantity} "
         f"units are recorded at its limit, {price:.2f}, flagged {', '.join(context.flags)}"
     )
@@ -376,25 +372,4 @@ def _state_ns(journal: Journal, row: GttBinding, states: tuple[GttState, ...]) -
     return min(found) if found else row.changed_ns
 
 
-@dataclass
-class NamedWords:
-    """An alerts sink that keeps each text as a word for the banner (`FillLedger`'s
-    refusals: the next start's reconciliation reads the books again)."""
-
-    words: list[str]
-
-    def send(self, kind: Any, text: str) -> None:
-        """Keep `text` (an alert of `kind`)."""
-        self.words.append(text)
-
-
-def _name(view: Mapping[str, Any], row: GttBinding | None) -> str:
-    """A GTT in the banner's words: its kind and the broker's trigger ID (its kernel id
-    when none)."""
-    stop = view.get("purpose") == "stop" or (row is not None and row.purpose is Purpose.STOP)
-    kind = "stop GTT" if stop else "GTT order"
-    trigger = None if row is None else row.trigger_id
-    return f"its {kind} {trigger or 'g' + str(view['gtt_id'])}"
-
-
-__all__ = ["GttContext", "GttsApplied", "NamedWords", "apply", "unsent"]
+__all__ = ["GttContext", "GttsApplied", "apply", "unsent"]

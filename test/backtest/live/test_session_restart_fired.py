@@ -247,7 +247,8 @@ def test_an_mis_leg_gone_with_nothing_to_explain_it_still_refuses_the_start_and_
 ):
     # An MIS leg is not continued so (16-session-design 5.5): its stop is an SL-M order at
     # the broker, and the restart cannot tell a position book that lags from a close
-    # outside the session. The refusal stays, and says what to do.
+    # outside the session. The refusal stays, and says what to do, naming the stop that
+    # still works for units the account no longer holds.
     world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, analyzer=analyzer)
     world.trace.waive("protected", "the first session ended: its windows end with it")
     world.trace.waive("books agree", "a sale by hand while the session was down")
@@ -270,9 +271,13 @@ def test_an_mis_leg_gone_with_nothing_to_explain_it_still_refuses_the_start_and_
     with pytest.raises(LiveError) as refused:
         restart(world, StopWhenFlat)
 
+    (stop,) = [o for o in world.fake.orders() if o.status == "trigger pending"]
+    assert (stop.price_type, stop.action, stop.quantity) == ("SL-M", "SELL", 10)
     assert str(refused.value) == (
         "the start cannot resume: the journal holds 10 units of SBIN NSE for StopWhenFlat, "
-        "OpenAlgo's books show none and no trade explains it. The restart cannot tell a "
+        f"OpenAlgo's books show none and no trade explains it; its stop order {stop.order_id} "
+        "(SL-M SELL 10) still works at the broker: cancel it in OpenAlgo, since a trigger "
+        "would sell 10 units the books do not show held. The restart cannot tell a "
         "position book that lags from a position closed outside the session, so it resumes "
         "none of the session's strategies: check the position, order and trade books in "
         "OpenAlgo and start again once they show the position. If it was closed outside the "

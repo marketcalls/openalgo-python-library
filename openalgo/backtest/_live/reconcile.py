@@ -167,6 +167,14 @@ class Reconciler(EndQueries, GroupComparison, ReadSchedule):
         if kind in UNADOPTED and books.units is not None:
             self.guard.open(trader.name, books.units, hold_all=group is not None)
 
+    def entry_fired_at_start(self, trader: Trader) -> None:
+        """A restart resumed `trader`'s leg with a GTT entry the start found fired or gone,
+        whose move the broker's units do not show in full (`_restart_fired.unseen_entry`):
+        its exits, and the place of its stop GTT, wait for a comparison of a fresh read,
+        which comes once the GTT follower has decided the GTT (the leg is in flight until
+        then) and judges the leg as the child's fill left it."""
+        self.guard.await_read(trader.name, self._session.now())
+
     def adopted(self, name: str) -> int:
         """The signed units strategy `name` adopted from other orders' trades today."""
         return self._adopted.get(name, 0)

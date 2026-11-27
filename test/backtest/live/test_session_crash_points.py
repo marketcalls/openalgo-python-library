@@ -20,9 +20,10 @@ import logging
 
 import pytest
 from carry_samples import DAY1, DAY2, on, to_day
+from crash_sweep import CNC, NRML, alerted, check, continue_next_day, continue_same_day, crashed_at
 from fake_openalgo import rest as rest_module
 from fake_openalgo.fixtures import *  # noqa: F403
-from positional_samples import BOOKS, GTT_TRIGGER, MODES, calls, gtt_world, gtts
+from positional_samples import BOOKS, GTT_TRIGGER, MODES, calls, gtt_world, gtts, mode_of
 from restart_samples import Crash, crash_at, crashing, restart, run_to_crash
 from session_samples import NS, StopFlag, alerts, ist
 from stops_samples import at_price
@@ -30,6 +31,7 @@ from test_session_positional_restart import CncKept
 
 import openalgo.backtest as bt
 from openalgo.backtest._live._gtt_follow_intake import FollowerIntake
+from openalgo.backtest._live._locked_entries import LockedEntries
 from openalgo.backtest._live._types import LOGGER_NAME
 from openalgo.backtest._live.journal import Journal
 from openalgo.backtest.errors import PreflightError
@@ -66,6 +68,22 @@ def world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history):
     if not history:
         world.fake.sandbox_gtt_book_active_only()
     return world
+
+
+def end_before(monkeypatch, endpoint, action):
+    """The process ends once, as the first `endpoint` call of `action` ("BUY", "SELL") is
+    about to reach the fake: nothing of it is done."""
+    answer = rest_module.RestHandler._answer
+    ended = []
+
+    def answered(handler, request):
+        path = request.url.path.removeprefix(rest_module.API_PREFIX)
+        if not ended and path == endpoint and json.loads(request.content).get("action") == action:
+            ended.append(path)
+            raise Crash(f"the process ends before {endpoint}")
+        return answer(handler, request)
+
+    monkeypatch.setattr(rest_module.RestHandler, "_answer", answered)
 
 
 def end_after(monkeypatch, endpoint, action):
@@ -315,3 +333,154 @@ def test_a_gtt_entrys_child_bound_with_no_word_of_its_fill_at_a_crash_refuses_th
     )
     assert "the start cannot tell what that order filled after the stop" in failure
     assert world.fake.holding("SBIN", "NSE") == 10
+
+
+@MODES
+@BOOKS
+@pytest.mark.parametrize("leg", [CNC, NRML], ids=["cnc", "nrml"])
+@pytest.mark.parametrize("event", ["after placegttorder", "write bind_gtt"])
+def test_a_gtt_entry_placed_at_a_crash_and_filled_after_it_refuses_the_next_day(
+    make_fake_openalgo, tmp_path, analyzer, history, leg, event
+):
+    # The sweep's gtt_entry scenario: the strategy's GTT buy (1 point below the price)
+    # reaches the broker and the process ends with its answer lost, or before the journal
+    # binds it. The price falls 1.5 points at 14:43:00, the GTT fires and its child buys the
+    # leg's units while no session runs. On Tuesday the account holds them, which neither
+    # Monday's last save nor the journal's updates hold, and with no stop at the broker:
+    # the start is refused as for an entry order that worked at a crash (the lead's ruling
+    # D5), naming the GTT order, the units held and that they have no stop; nothing is
+    # sent. (Before, an NRML leg's units were refused as units the journal knows nothing
+    # of, and a CNC leg's taken as the user's own and left with no stop.)
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "gtt_entry", leg, analyzer, history, event
+    )
+    try:
+        refused = continue_next_day(sweep)
+
+        assert isinstance(refused, PreflightError)
+        (failure,) = refused.failures
+        assert failure.startswith(
+            f"{sweep.strategy.__name__}: its GTT order g1 (BUY {leg.units} {leg.symbol}, its "
+            "place not answered) still worked when its session of 2026-11-16 stopped without "
+            f"its day-close record, and the books show {leg.units} units where its last save "
+            "and the journal's updates hold 0: the start cannot tell what that order filled "
+            f"after the stop from units of your own; {leg.units} {leg.symbol} {leg.exchange} "
+            "held with no stop at the broker: place a stop or close them: check the position "
+            "and its GTTs in OpenAlgo"
+        )
+        sent = calls(sweep.world, "placeorder", "placegttorder")
+        assert [c for c in sent if c.ts_ns >= on(DAY2, 9, 0)] == []
+    finally:
+        patch.undo()
+
+
+@MODES
+@BOOKS
+def test_a_stop_gtt_place_its_copy_binds_after_the_books_agree_is_not_settled_twice(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
+):
+    # The stop GTT's place reaches the broker at 14:42:01 and its answer is lost with the
+    # process, while the position book lags the entry's fill. The restart finds the leg
+    # flat in it: the leg is guarded, the place of the stop GTT held, and a copy that places
+    # nothing looks for the GTT the broker holds, which the GTT book leaves out of its next
+    # 40 reads. The position book catches up 20 s after the restart and the books agree,
+    # so the held place goes to the order worker, where it waits behind the copy; the copy
+    # then binds the GTT. The held place finds it bound and settles nothing more: no second
+    # place, and no lock or alert of a GTT whose fate is unknown (the review of unit N5d,
+    # round 2, finding 4). The stop was not confirmed within 10 s of the copy's hand-over,
+    # so the leg is exited once the GTT is answered, as for any stop (16-session-design
+    # 4.2): the bound GTT is cancelled first.
+    world = world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history)
+    world.trace.waive("books agree", "the position book lags the entry's fill")
+    crashing(monkeypatch)
+    world.fake.lag_positionbook()
+    end_after(monkeypatch, "placegttorder", "SELL")
+    run_to_crash(world, CncKept)
+    (trigger_id,) = [g.trigger_id for g in world.fake.gtts(mode_of(world))]
+    world.script.sleep(30)
+    world.fake.hide_gtt(trigger_id, reads=40)
+    world.script.at(world.fake.clock.now() + 20 * NS, world.fake.catch_up_positionbook)
+    caplog.clear()
+
+    outcome = restart(world, CncKept, stop_ns=ist(14, 47))
+
+    assert len(calls(world, "placegttorder")) == 1
+    assert gtts(world) == [("cancelled", 10, GTT_TRIGGER, "SELL")]
+    assert "gtt_unresolved" not in {lock.reason for lock in outcome.locks}
+    assert not [a for a in alerts(caplog, "error") if "not a place under way" in a]
+
+
+@MODES
+@BOOKS
+@pytest.mark.parametrize("reached", [False, True], ids=["never reached", "answer lost"])
+def test_a_gtt_entry_under_way_at_a_restart_with_entries_locked_is_not_placed_again(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history, reached
+):
+    # GttEntry's GTT buy is under way at the crash: it never reached the broker, or reached
+    # it with its answer lost. The restart finds the strategy's entries locked by more than
+    # its start (a reconciliation lock, patched into the order worker's record here): the
+    # worker settles the place all the same, as the GTT may rest at the broker, but places
+    # nothing again (the review of unit N5d, round 1). Never reached: the GTT book never
+    # shows it, and it is answered refused, with an alert naming the strategy. Answer
+    # lost: the GTT resting at the broker is bound and followed, so the Ctrl+C's safe stop
+    # cancels it as it cancels a resting GTT entry.
+    world = world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history)
+    crashing(monkeypatch)
+    (end_after if reached else end_before)(monkeypatch, "placegttorder", "BUY")
+    run_to_crash(world, GttEntry)
+    world.script.sleep(30)
+    reasons = LockedEntries.reasons
+
+    def locked(record, strategy):
+        found = reasons(record, strategy)
+        return (*found, "reconciliation") if strategy == "GttEntry" else found
+
+    monkeypatch.setattr(LockedEntries, "reasons", locked)
+    caplog.clear()
+
+    outcome = restart(world, GttEntry, stop_ns=ist(14, 47))
+
+    assert outcome.stopped_by == "ctrl_c"
+    assert len(calls(world, "placegttorder")) == (1 if reached else 0)
+    assert len(calls(world, "cancelgttorder")) == (1 if reached else 0)
+    assert gtts(world) == ([("cancelled", 10, 499.0, "BUY")] if reached else [])
+    refused = [a for a in alerts(caplog, "error") + alerts(caplog, "reject") if "GttEntry" in a]
+    if reached:
+        assert refused == []
+    else:
+        assert any("not placed again while the strategy's entries are locked" in a for a in refused)
+
+
+@MODES
+@BOOKS
+@pytest.mark.parametrize("leg", [CNC, NRML], ids=["cnc", "nrml"])
+@pytest.mark.parametrize(
+    ("event", "after"),
+    [("after cancelgttorder", None), ("write set_gtt_state", "after cancelgttorder")],
+    ids=["its answer lost", "before the journal notes it"],
+)
+def test_a_crash_in_a_targets_cancel_of_the_stop_gtt_restarts_with_the_exit_sent(
+    make_fake_openalgo, tmp_path, caplog, analyzer, history, leg, event, after
+):
+    # The sweep's target scenario: the price reaches the target at 14:43:00, the engine
+    # asks for its stop GTT's cancel before the target's exit, and the process ends right
+    # after the cancel reached the broker, its answer lost, or as the journal would note it
+    # cancelled. The restart's read of the GTT book finds the GTT ended without firing (a
+    # book that keeps the GTTs that ended shows it cancelled): the aim of the session's own
+    # cancel is met, so the exit that waited for it goes and closes the leg. Before, the
+    # restart could not take the GTT back, locked the strategy's entries and left the leg
+    # with no stop and no exit (the review of unit N5d, round 2: the sweep's new check of a
+    # lock while every GTT rests followed).
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "target", leg, analyzer, history, event, after=after
+    )
+    try:
+        caplog.clear()
+        outcome = continue_same_day(sweep)
+
+        assert not isinstance(outcome, Exception)
+        assert outcome.open_positions == ()
+        assert "gtt_unresolved" not in {lock.reason for lock in outcome.locks}
+        assert check(sweep, outcome, alerted(caplog)) == []
+    finally:
+        patch.undo()

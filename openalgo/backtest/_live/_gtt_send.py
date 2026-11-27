@@ -148,10 +148,23 @@ class GttSender(Confirmations):
         still be working on, sent when the journal recorded it (`_gtt_confirm`): one of its
         shape resting is bound and answered PLACED; none, and a settled read against a
         reference from before the place shows no fall, is placed again once; anything else
-        is UNRESOLVED. Nothing is sent for it before that verdict. A GTT the journal no
-        longer shows under way (settled meanwhile) is answered UNRESOLVED."""
+        is UNRESOLVED. Nothing is sent for it before that verdict. A GTT the journal shows
+        bound meanwhile was settled by another settle of the same place in this process,
+        the exit guard's copy that binds what the broker holds
+        (`_reconcile_guard_gtt.bind_only`), which answered it: nothing more is answered (the
+        review of unit N5d, round 2). Any other GTT the journal no longer shows under way is
+        answered UNRESOLVED."""
         gtt = self._journal.gtt(seq)
-        if gtt is None or gtt.trigger_id is not None or gtt.state is not GttState.REQUESTED:
+        if gtt is not None and gtt.trigger_id is not None:
+            logger.info(
+                "GTT request %d (%s): GTT %s was bound by an earlier settle of its place, "
+                "which answered it: nothing more to settle",
+                request.request_id,
+                request.leg,
+                gtt.trigger_id,
+            )
+            return
+        if gtt is None or gtt.state is not GttState.REQUESTED:
             state = "not in the journal" if gtt is None else gtt.state.value
             words = f"GTT {seq} is {state}, not a place under way: it is not settled again"
             self._answer(request, GttAnswerKind.UNRESOLVED, message=words)

@@ -6,6 +6,12 @@ what the restart does about it by how the start judged the leg against the broke
 show the broker holding fewer units that no trade explains, or the other side (the exit
 guard then holds a stop for the journal's units), or other orders closed the position.
 
+A leg the start refuses as flat with nothing to explain it (an MIS leg, or a CNC or NRML
+leg under `positional_stops="rearm_daily"`) may leave its saved stop order working at the
+broker, where a trigger would sell, or buy, units the account no longer holds: the
+refusal names it, and what to do (`working_stop_words`; the review of unit N5d, round 2),
+since a refused start sends nothing.
+
 Quantities are signed units. Run by the main thread at the start.
 """
 
@@ -19,7 +25,9 @@ from ._reconcile_rules import Kind
 from ._types import AlertKind
 
 if TYPE_CHECKING:
+    from ._reconcile_rules import LegBooks
     from ._restart_books import LegStart
+    from ._session_saved import Saved
 
 
 def alert_missing_stops(spec: Any, legs: Mapping[str, LegStart], journal: Any, alerts: Any) -> None:
@@ -68,4 +76,23 @@ def missing_stop_words(leg: LegStart, name: str) -> str:
     return "it is placed again once the engine is restored"
 
 
-__all__ = ["alert_missing_stops", "missing_stop_words"]
+def working_stop_words(saved: Saved | None, journal: Any, books: LegBooks) -> str:
+    """What the refusal of a leg the books show flat adds for its saved stop order (of
+    `saved`, read through `journal`) still working in the order book of `books` (module
+    docstring); "" when none works."""
+    stop = None if saved is None else saved.stop
+    if stop is None:
+        return ""
+    order_id = stop.order_id or journal.order_id_of(stop.intent.intent_id) or ""
+    row = books.row(order_id) if order_id else None
+    if row is None or not row.working:
+        return ""
+    action = stop.intent.action
+    return (
+        f"; its stop order {order_id} ({row.price_type} {action} {row.quantity}) still works "
+        f"at the broker: cancel it in OpenAlgo, since a trigger would {action.lower()} "
+        f"{row.quantity} units the books do not show held"
+    )
+
+
+__all__ = ["alert_missing_stops", "missing_stop_words", "working_stop_words"]

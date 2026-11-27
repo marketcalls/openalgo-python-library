@@ -27,11 +27,12 @@ the close) is `_reconcile_guard_held`'s.
 
 **Awaiting a read** (`await_read`): the safe stop's flatten and each square-off ask for a
 book read first, since a sale by hand after the last read is not known yet (and so does a
-restart whose start books no longer describe a leg: `Reconciler.differs_at_start`). Until a
+restart whose start books no longer describe a leg, `Reconciler.differs_at_start`, or that
+found a GTT entry of the leg fired or gone, `Reconciler.entry_fired_at_start`). Until a
 comparison of a read begun after the request has come (`read`), the leg's exit
 placements, entries against its position and the cancel of its stop are held; a stop
-placed again is not (it rests until triggered). The comparison then guards the leg, or
-lets them go.
+order placed again is not (it ends with the day), while a stop GTT's place is
+(`_reconcile_guard_gtt`). The comparison then guards the leg, or lets them go.
 
 **A leg's stop GTT** (a CNC or NRML leg, 20-positional-live 7.2): the same rules hold its
 GTT calls, the cancel of its stop GTT as the cancel of a stop, a stop GTT placed again or
