@@ -16,10 +16,12 @@ trade book's price or the GTT's limit, flagged `price_unverified`
 (`_gtt_follow`, `_session_gtts`); anything else is a mismatch that locks the strategy's
 entries and exits nothing. The leg is in flight for the reconciler meanwhile.
 
-A GTT the follower resolved before the session stopped, after the save (the journal's
-FIRED: its child bound, or missed), moved the leg already: its child's fills (or, missed,
-its units) count in the leg's journal position, and the child is the session's own order
-(`saved_gtts`; the restart then hands the loop that finding, `_session_restore_gtts`).
+A GTT at the broker at the save that the follower resolved before the session stopped (the
+journal's FIRED: its child bound, or missed) moved the leg after the save: its child's fills
+(or, missed, its units) count in the leg's journal position (`saved_gtts`; the restart then
+hands the loop that finding, `_session_restore_gtts`). One the save holds fired already
+(Triggered, or its child filled) moved the saved position itself and counts no more. The
+day's GTT children the journal binds are the session's own orders.
 
 Any other fall of a CNC or NRML leg is a reconciliation mismatch (7.3), never a refusal of
 the start: the strategy's entries are locked from the start, an alert names the figures,
@@ -40,6 +42,7 @@ from typing import Any
 from ._gtt_types import GttEvent, GttNews, GttOutcome
 from ._journal_gtt_rows import GttState
 from ._reconcile_rules import Kind, LegBooks, RestartKind
+from ._session_restore_gtts import AT_VENUE_STATES as AT_VENUE
 from ._session_restore_gtts import journal_rows
 from .inbox import Envelope
 
@@ -103,7 +106,9 @@ def saved_gtts(
     fallen = 0
     for gtt in saved.live_state.get("gtts") or []:
         row = rows.get(int(gtt["gtt"]))
-        if row is None or row.state is not GttState.FIRED or gtt.get("status") == "Triggered":
+        # Only a GTT at the broker at the save fired after it: one the save holds fired
+        # (Triggered, or its child filled) moved the saved position already.
+        if row is None or row.state is not GttState.FIRED or gtt.get("status") not in AT_VENUE:
             continue
         units = _fired_units(journal, row, books)
         fallen += units if row.terms.side == "BUY" else -units

@@ -77,7 +77,7 @@ from ._venue_gtts import GttMap
 #: The kernel's states (the binding's `GTT_STATES`) of a GTT that has not ended.
 _LIVE_STATES = frozenset({"Requested", "Active", "ModifyPending", "CancelPending", "Triggered"})
 #: The kernel's states of a GTT at the broker, not fired.
-_AT_VENUE = frozenset({"Requested", "Active", "ModifyPending", "CancelPending"})
+AT_VENUE_STATES = frozenset({"Requested", "Active", "ModifyPending", "CancelPending"})
 #: The journal's states of a GTT bound at the broker that has not ended.
 _BOUND = frozenset({GttState.PLACED, GttState.ACTIVE, GttState.TRIGGERED})
 #: Half a paisa: two trigger prices closer than it are the same price.
@@ -141,7 +141,7 @@ def _ended(view: Mapping[str, Any], row: GttBinding) -> Settled:
         return Settled(Settle.CONFIRM_CANCEL)
     if state == "Requested" and row.state is GttState.NOT_PLACED:
         return Settled(Settle.PLACE)
-    if state in _AT_VENUE and row.state is GttState.FIRED:
+    if state in AT_VENUE_STATES and row.state is GttState.FIRED:
         return Settled(Settle.FIRED)
     return Settled(
         Settle.UNSETTLED, f"the engine's GTT was {state} and the journal's says {row.state.value}"
@@ -279,4 +279,12 @@ def same_terms(terms: Mapping[str, Any] | None, row: GttBinding | None) -> bool:
     )
 
 
-__all__ = ["Settle", "Settled", "journal_rows", "restore_gtts", "same_terms", "settle"]
+__all__ = [
+    "AT_VENUE_STATES",
+    "Settle",
+    "Settled",
+    "journal_rows",
+    "restore_gtts",
+    "same_terms",
+    "settle",
+]

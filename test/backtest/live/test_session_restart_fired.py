@@ -373,3 +373,37 @@ def test_a_trailed_stop_gtt_that_fired_during_the_downtime_closes_the_leg_at_its
     assert locks_of(outcome) == set()
     assert sent_since_restart(world) == []
     assert not alerts(caplog, "error")
+
+
+@MODES
+@BOOKS
+def test_a_later_restart_of_the_day_after_a_fire_was_settled_resumes_unlocked_and_sends_nothing(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
+):
+    # The lead's second sandbox case (ChurnReliance): a Ctrl+C keeps the leg, its stop GTT
+    # fires during the downtime and its child sells at 496.00. The first restart settles the
+    # fire once (the exit at the child's fill, the GTT ended, the child bound); a second
+    # restart of the day, at 14:51, finds the strategy flat with nothing to take back: it
+    # resumes unlocked, takes no fill a second time and sends nothing (never the fired GTT's
+    # cancel, never a cancel of the completed child).
+    world = down_world(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history, "ctrl_c")
+    trade_at(world, ist(14, 46, 10), FIRE_PRICE)
+    child = child_of_the_gtt(world)
+    first = restarted(world)
+    assert sold(first) == [("SELL", 10, FIRE_PRICE, ())]
+    caplog.clear()
+    world.script.sleep((ist(14, 51) - world.fake.clock.now()) / NS)
+
+    second = restart(world, CncKept, stop_ns=ist(14, 53))
+
+    assert second.stopped_by == "ctrl_c"
+    assert sold(second) == []
+    assert second.open_positions == ()
+    assert locks_of(second) == set()
+    assert [c for c in calls(world, *SENDS) if c.ts_ns >= ist(14, 51)] == []
+    assert [
+        c
+        for c in calls(world, "cancelorder")
+        if c.detail["request"].get("orderid") == child.order_id
+    ] == []
+    assert not alerts(caplog, "error") and not alerts(caplog, "reconcile_mismatch")
