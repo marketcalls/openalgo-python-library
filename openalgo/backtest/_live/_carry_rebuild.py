@@ -167,7 +167,7 @@ def rebuild(
             f"{'; '.join(gtts.unaccounted)}"
         )
     working = set(call(engine.working_orders))
-    opening = _opening(saved, pairs, working)
+    opening = (*_opening(saved, pairs, working), *gtts.opening)
     call(engine.stop_session)
     carried = dict(call(engine.carried_state))
     add_record_parts(carried, rows, found.state, journal, day, working)

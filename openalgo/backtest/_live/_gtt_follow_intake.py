@@ -165,9 +165,14 @@ class FollowerIntake:
 
     def bind_child(self, seq: int, order_id: str, kernel_order: int) -> None:
         """Bind the child the follower found for GTT `seq` as the kernel's order
-        `kernel_order`, and note the GTT fired (`inbox`'s `BindGttChild`). Raises
-        JournalError as `Journal.bind_gtt_child` does."""
+        `kernel_order`, and note the GTT fired (`inbox`'s `BindGttChild`). A GTT the journal
+        shows fired with this child bound already (a same-day restart's, bound before the
+        session stopped: `_session_restore_gtts`) is left as it is. Raises JournalError as
+        `Journal.bind_gtt_child` does."""
         self._journal.bind_gtt_child(seq, order_id, kernel_order)
+        gtt = self._journal.gtt(seq)
+        if gtt is not None and gtt.state is GttState.FIRED:
+            return
         self._journal.set_gtt_state(seq, GttState.FIRED, note=f"its child is order {order_id}")
 
 

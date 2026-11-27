@@ -193,8 +193,14 @@ class Sender:
 
     def _gtt_entry_locked(self, request: Any) -> bool:
         """Whether `request` places a strategy's GTT order (an entry) while its entries are
-        locked: then it is answered refused with why, never sent (`_locked_entries`)."""
+        locked: then it is answered refused with why, never sent (`_locked_entries`). A
+        place the journal shows under way since before a restart (`seq` given) is settled
+        all the same (`_gtt_send`): the GTT may rest at the broker, where refused here it
+        would be followed by no session and its child's units taken for the user's own (the
+        lead's ruling N5d-5, a crash-point sweep's finding)."""
         if not isinstance(request, GttRequest) or request.purpose is not Purpose.ENTRY:
+            return False
+        if request.seq is not None:
             return False
         locks = self._locked.reasons(request.strategy)
         if request.action is not GttAction.PLACE or not locks:

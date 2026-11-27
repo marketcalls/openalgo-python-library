@@ -26,6 +26,13 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
 - Requested, the journal's not placed (refused by the broker, or never reached it): placed
   again; a second refusal is answered as one (`apply_gtt_refused`: the leg is exited and
   entries locked for the day), and a transient one is placed.
+- At the broker (requested, resting, or with a modify or cancel waiting), the journal's
+  fired (it fired after the save and the follower resolved it before the session stopped,
+  the loop not yet: the lead's ruling N5d-5, a crash-point sweep's finding): taken back,
+  and the follower's finding handed to the loop as it would have been, TRIGGERED with the
+  child the journal binds (which the order worker follows again; the journal keeps it as
+  it is), or CHILD_MISSED for its units at its child's limit, flagged `price_unverified`.
+  The start counted the child's fills in the leg's journal position (`_restart_fired`).
 - Requested, or ModifyPending (a replace's place after its cancel), the journal's
   requested and bound to no trigger ID (its place under way when the crash came: it may
   rest at the broker, which only a read of the GTT book can tell): settled by the order
@@ -52,13 +59,14 @@ from __future__ import annotations
 
 import datetime as dt
 import enum
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .._engine import call
 from ._carry_restore import settle_place
-from ._gtt_types import GttRequest
+from ._gtt_followed import Followed, outcome_of
+from ._gtt_types import PRICE_UNVERIFIED, GttEvent, GttNews, GttOutcome, GttRequest
 from ._journal_gtt_rows import GttBinding, GttState
 from ._plan_catch_up import INSTRUMENT
 from ._session_gtts import lock_unresolved
@@ -68,6 +76,8 @@ from ._venue_gtts import GttMap
 
 #: The kernel's states (the binding's `GTT_STATES`) of a GTT that has not ended.
 _LIVE_STATES = frozenset({"Requested", "Active", "ModifyPending", "CancelPending", "Triggered"})
+#: The kernel's states of a GTT at the broker, not fired.
+_AT_VENUE = frozenset({"Requested", "Active", "ModifyPending", "CancelPending"})
 #: The journal's states of a GTT bound at the broker that has not ended.
 _BOUND = frozenset({GttState.PLACED, GttState.ACTIVE, GttState.TRIGGERED})
 #: Half a paisa: two trigger prices closer than it are the same price.
@@ -85,6 +95,7 @@ class Settle(enum.Enum):
     CANCEL = "cancel"
     CONFIRM_CANCEL = "confirm_cancel"
     SETTLE_PLACE = "settle_place"
+    FIRED = "fired"
     UNSETTLED = "unsettled"
 
 
@@ -130,25 +141,36 @@ def _ended(view: Mapping[str, Any], row: GttBinding) -> Settled:
         return Settled(Settle.CONFIRM_CANCEL)
     if state == "Requested" and row.state is GttState.NOT_PLACED:
         return Settled(Settle.PLACE)
+    if state in _AT_VENUE and row.state is GttState.FIRED:
+        return Settled(Settle.FIRED)
     return Settled(
         Settle.UNSETTLED, f"the engine's GTT was {state} and the journal's says {row.state.value}"
     )
 
 
-def restore_gtts(session: Any, trader: Trader, bindings: Mapping[int, int] | None = None) -> None:
+def restore_gtts(
+    session: Any,
+    trader: Trader,
+    bindings: Mapping[int, int] | None = None,
+    saved: Collection[int] | None = None,
+) -> None:
     """Take back `trader`'s restored GTTs (module docstring) and hand the order worker the
     calls that never reached it, after the kernel's restore and before its leg is
     protected; `session` is the `_session_loop.Session`, `bindings` the journal's GTT of
     each kernel GTT the saved state kept (`_carry_restore.gtt_bindings`), by which a GTT
-    carried from an earlier day is found. Used for a saved state of today only: a carry
-    from an earlier day is taken back by `_carry_restore`, and a GTT its kernel places
-    since goes out with the loop's commands. A GTT the strategy's GTT map holds already is
-    left as it is."""
+    carried from an earlier day is found, and `saved` the kernel ids of the GTTs the saved
+    state holds (None: every GTT of the kernel). Used for a saved state of today only: a
+    carry from an earlier day is taken back by `_carry_restore`, and a GTT the kernel made
+    since the restore (the stop GTT of an entry whose fill the restore applied) goes out
+    with the loop's commands, so it is not taken back here: taken back too, it would be
+    placed twice. A GTT the strategy's GTT map holds already is left as it is."""
     gtts = trader.gtts
     if gtts is None or not overnight(trader):
         return
     views = [dict(v) for v in call(trader.engine.gtts, INSTRUMENT, trader.product)]
     views = [v for v in views if v["state"] in _LIVE_STATES and gtts.gtt(int(v["gtt_id"])) is None]
+    if saved is not None:
+        views = [v for v in views if int(v["gtt_id"]) in saved]
     if not views:
         return
     journal = session.parts.journal
@@ -190,6 +212,12 @@ def _apply(
             session, trader, f"{name} cannot be taken back by the restart ({decided.why})"
         )
         return []
+    if decided.settle is Settle.FIRED and row is not None:
+        if view["state"] == "Requested":
+            # Its place answered before it fired: the kernel takes it placed first.
+            call(trader.engine.apply_gtt_placed, gtt_id)
+        session.parts.inbox.put(GttNews(_fired_finding(session.parts.journal, row)))
+        return []
     if decided.settle is Settle.CONFIRM_PLACE:
         call(trader.engine.apply_gtt_placed, gtt_id)
     elif decided.settle is Settle.CONFIRM_CANCEL:
@@ -201,6 +229,26 @@ def _apply(
     elif decided.settle is Settle.CANCEL:
         return gtts.requests({**view, "command": "cancel_gtt"})
     return []
+
+
+def _fired_finding(journal: Any, row: GttBinding) -> GttOutcome:
+    """The finding the GTT follower made of `row` (the journal's GTT, FIRED) before the
+    session stopped, which the loop had not applied (module docstring): TRIGGERED with its
+    bound child, or, with none bound, CHILD_MISSED for its units at its child's limit,
+    flagged `price_unverified` (the trade book's price the follower may have used is not
+    in the journal). Raises JournalError when the journal cannot be read."""
+    child = journal.gtt_child(row.seq)
+    followed = Followed(row)
+    if child is not None:
+        return outcome_of(followed, GttEvent.TRIGGERED, order_id=child.order_id)
+    terms = row.terms
+    return outcome_of(
+        followed,
+        GttEvent.CHILD_MISSED,
+        units=terms.quantity,
+        price=terms.limit_price,
+        flags=(PRICE_UNVERIFIED,),
+    )
 
 
 def journal_rows(

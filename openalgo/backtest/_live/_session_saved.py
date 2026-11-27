@@ -58,6 +58,8 @@ from ._venue_saved import SavedOrder, read_records
 
 #: The roles of the kernel's saved orders that are leg stops (the binding's ORDER_ROLES).
 LEG_STOP_ROLE = "leg_stop"
+#: The saved status of a GTT that fired (the binding's GTT_STATES).
+TRIGGERED_STATE = "Triggered"
 #: The key of a saved state's kernel instruments (module docstring).
 KERNEL_INSTRUMENTS_KEY = "kernel_instruments"
 #: The entry locks that last the day, set again at a restart from the saved state (6.2):
@@ -116,6 +118,22 @@ class Saved:
             return None
         found = instruments[INSTRUMENT]
         return str(found.get("symbol")), str(found.get("exchange"))
+
+    @property
+    def gtt_ids(self) -> frozenset[int]:
+        """The kernel ids of the GTTs the saved state holds."""
+        return frozenset(int(gtt["gtt"]) for gtt in self.live_state.get("gtts") or [])
+
+    @property
+    def resting_as_gtt(self) -> frozenset[int]:
+        """The saved kernel orders that rest as a GTT not fired yet (a strategy's
+        `validity="gtt"` order): no order of the broker's, so their GTT is taken back
+        (`_session_restore_gtts`), never the order."""
+        return frozenset(
+            int(gtt["order"])
+            for gtt in self.live_state.get("gtts") or []
+            if gtt.get("order") is not None and gtt.get("status") != TRIGGERED_STATE
+        )
 
     @property
     def locks(self) -> frozenset[str]:

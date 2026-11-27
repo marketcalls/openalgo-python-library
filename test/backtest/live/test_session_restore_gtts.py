@@ -95,7 +95,6 @@ def test_a_restored_gtt_the_journal_explains_is_taken_back(kernel, journal, expe
         (view("ModifyPending", MODIFIED), row(GttState.MODIFYING)),
         (view("CancelPending"), row(GttState.CANCELLING)),
         (view("CancelPending"), None),
-        (view("CancelPending"), row(GttState.FIRED)),
         (view("Active"), row(GttState.ENDED)),
         (view("Triggered"), row(GttState.TRIGGERED)),
     ],
@@ -105,7 +104,6 @@ def test_a_restored_gtt_the_journal_explains_is_taken_back(kernel, journal, expe
         "modify sent, unanswered",
         "cancel sent, unanswered",
         "cancelling, not in the journal",
-        "cancelling, fired",
         "resting, ended outside",
         "fired, child followed",
     ],
@@ -114,6 +112,18 @@ def test_a_restored_gtt_the_journal_cannot_explain_is_unsettled_with_why(kernel,
     decided = settle(kernel, journal)
     assert decided.settle is Settle.UNSETTLED
     assert f"the engine's GTT was {kernel['state']}" in decided.why
+
+
+@pytest.mark.parametrize(
+    "kernel",
+    [view("Active"), view("CancelPending"), view("ModifyPending", MODIFIED), view("Requested")],
+    ids=["resting", "cancelling", "modifying", "placing"],
+)
+def test_a_restored_gtt_the_journal_shows_fired_since_the_save_is_taken_back_as_fired(kernel):
+    # The follower resolved its fire (its child bound, or missed) before the session
+    # stopped, the loop not yet (the lead's ruling N5d-5): the restart hands the loop that
+    # finding, never leaves the GTT unsettled.
+    assert settle(kernel, row(GttState.FIRED)).settle is Settle.FIRED
 
 
 class Journal:

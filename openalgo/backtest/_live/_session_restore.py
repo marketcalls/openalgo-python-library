@@ -156,7 +156,8 @@ def _restore(session: Any, trader: Trader, saved: Saved, restart: Restart) -> No
     )
     rebuilt = trader.venue.restore(saved.orders, pairs)
     for old, new in sorted(pairs.items(), key=lambda pair: pair[1]):
-        if saved.sent.get(old, False):
+        # An order resting as a GTT is no order at the broker: its GTT is taken back.
+        if saved.sent.get(old, False) and old not in saved.resting_as_gtt:
             record = rebuilt.get(new)
             if record is None:
                 _not_placed(session, trader, new, None, leg_stop=saved.leg_stop(old))
@@ -289,7 +290,7 @@ def _after(session: Any, trader: Trader, leg: LegStart, restart: Restart) -> Non
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).
-        restore_gtts(session, trader, leg.saved.bindings)
+        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_ids)
     units = trader.open_units()
     if units == 0:
         return

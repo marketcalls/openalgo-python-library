@@ -54,7 +54,7 @@ from ._order_book import Resolved
 from ._reconcile_rules import Kind, LegBooks, RestartKind, judge, leg_books, restart_kind
 from ._reconcile_rules import unexplained_by as unexplained_units
 from ._restart_carried import carried_units, carried_verdict, gone_moves
-from ._restart_fired import fired_verdict, saved_moves
+from ._restart_fired import fired_verdict, saved_gtts
 from ._restart_groups import UNEXPLAINED_FLAT_ADVICE, judge_group
 from ._restart_stops import alert_missing_stops
 from ._session_saved import Saved, another_instrument, read_saved
@@ -243,7 +243,7 @@ def judge_start(
     positions a restart cannot resume and the strategies saved on another instrument,
     naming them."""
     day, books = spec.day, start.books
-    own = frozenset(order.order_id for order in journal.bound_orders(day=day))
+    own = {order.order_id for order in journal.bound_orders(day=day)}
     found: dict[str, _Found] = {}
     moved: list[str] = []
     for each in spec.strategies:
@@ -269,9 +269,12 @@ def judge_start(
         moves = None if carried is None else gone_moves(carry, each.name, start.deferred)
         fired = None
         if saved is not None and each.product in OVERNIGHT_PRODUCTS:
-            fired = saved_moves(saved, start.deferred)
+            gtts = saved_gtts(saved, journal, day, each.name, leg, start.deferred)
+            units, fired = units + gtts.fallen, gtts.moves
+            own |= gtts.children
         broker = strategy_units(each.product, units, leg.units)
         found[each.name] = _Found(each, saved, leg, broker, units, moves, fired)
+    own = frozenset(own)
     legs: dict[str, LegStart] = {}
     refused: list[str] = []
     named = ((s.name, s.symbol, s.exchange, s.product) for s in spec.strategies)

@@ -81,15 +81,18 @@ _ENDED_HOW = {ENDINGS[Seen.EXPIRED][1]: "expired", ENDINGS[Seen.REJECTED][1]: "r
 class GttsApplied:
     """What `apply` did: the updates applied, the words of each one left to the next
     start, the words of each one not accounted for, the latest journal time read (UTC
-    nanoseconds), and the journal's GTTs (their `seq`) that fired before the session
-    stopped with their child not recorded (module docstring), which the record leaves out
-    and its writing ends."""
+    nanoseconds), the journal's GTTs (their `seq`) that fired before the session stopped
+    with their child not recorded (module docstring), which the record leaves out and its
+    writing ends, and the words of each strategy GTT order's child bound with no word of
+    its fills, an opening order still working when the session stopped (the lead's ruling
+    N5d-5, a crash-point sweep's finding: `_carry_rebuild.Rebuilt.opening`)."""
 
     applied: int = 0
     left: list[str] = field(default_factory=list)
     unaccounted: list[str] = field(default_factory=list)
     latest_ns: int = 0
     fired: list[int] = field(default_factory=list)
+    opening: list[str] = field(default_factory=list)
 
 
 class _Step(enum.Enum):
@@ -272,6 +275,15 @@ def _child_fills(
         return
     update = context.journal.last_update(bound.order_id, day=bound.day)
     if update is None:
+        if row.purpose is not Purpose.STOP:
+            # A strategy's GTT order fired and its child, which buys or sells to open, was
+            # bound with no word of what it filled: as an opening order of the save still
+            # working, the books judge it (`_carry_unrecorded`).
+            terms = row.terms
+            done.opening.append(
+                f"{_name(view, row)}'s child order {bound.order_id} ({terms.side} "
+                f"{terms.quantity} {row.symbol})"
+            )
         return
     done.latest_ns = max(done.latest_ns, update.ts_recv_ns)
     filled = round(float(order["filled_units"]))

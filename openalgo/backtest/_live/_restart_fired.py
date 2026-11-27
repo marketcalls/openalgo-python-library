@@ -27,11 +27,15 @@ Quantities are signed whole units. Run by the main thread at the start.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from ._gtt_types import GttEvent, GttNews, GttOutcome
-from ._reconcile_rules import Kind, RestartKind
+from ._journal_gtt_rows import GttState
+from ._reconcile_rules import Kind, LegBooks, RestartKind
+from ._session_restore_gtts import journal_rows
 from .inbox import Envelope
 
 
@@ -62,11 +66,66 @@ def fired_moves(
     return frozenset(moves)
 
 
-def saved_moves(saved: Any, deferred: Iterable[Envelope]) -> frozenset[int]:
+@dataclass(frozen=True)
+class SavedGtts:
+    """What a CNC or NRML strategy's GTTs tell a same-day restart (module docstring):
+    `moves`, the signed moves of the save's GTTs the start's read found fired or gone;
+    `fallen`, the signed units the save's GTTs the journal shows fired since the save moved
+    the leg (each bound child's fills, by the journal's last word of it or the trade book,
+    whichever says more; a child missed, the GTT's units); `children`, the broker order IDs
+    of the day's GTT children the journal binds: the session's own orders, whose trades are
+    never another order's."""
+
+    moves: frozenset[int]
+    fallen: int
+    children: frozenset[str]
+
+
+def saved_gtts(
+    saved: Any, journal: Any, day: dt.date, name: str, books: LegBooks, deferred: Iterable[Envelope]
+) -> SavedGtts:
+    """`SavedGtts` of strategy `name`'s save of trading `day` (`saved`, a
+    `_session_saved.Saved`), read through `journal`, against its instrument's `books` and
+    what the order worker posted during the start's reads (`deferred`). Raises JournalError
+    when the journal cannot be read."""
+    rows = journal_rows(journal, name, day, saved.bindings)
+    moves = saved_moves(saved, {gtt_id: row.seq for gtt_id, row in rows.items()}, deferred)
+    children = set()
+    for row in journal.day_gtts(name, day=day):
+        child = journal.gtt_child(row.seq)
+        if child is not None:
+            children.add(child.order_id)
+    fallen = 0
+    for gtt in saved.live_state.get("gtts") or []:
+        row = rows.get(int(gtt["gtt"]))
+        if row is None or row.state is not GttState.FIRED or gtt.get("status") == "Triggered":
+            continue
+        units = _fired_units(journal, row, books)
+        fallen += units if row.terms.side == "BUY" else -units
+    return SavedGtts(moves, fallen, frozenset(children))
+
+
+def _fired_units(journal: Any, row: Any, books: LegBooks) -> int:
+    """The units GTT `row` (the journal's, FIRED) moved its leg by: its bound child's fills
+    by the journal's last word or the trade book, whichever says more, or its units when
+    its child was missed (the follower applied the leg's fall by them)."""
+    child = journal.gtt_child(row.seq)
+    if child is None:
+        return row.terms.quantity
+    last = journal.last_update(child.order_id, day=child.day)
+    return max(0 if last is None else last.filled_quantity, books.fills(child.order_id)[0])
+
+
+def saved_moves(
+    saved: Any, seqs: Mapping[int, int], deferred: Iterable[Envelope]
+) -> frozenset[int]:
     """The moves of `saved`'s GTTs (a `_session_saved.Saved` of today) by firing, of those
-    the start found fired or gone (module docstring)."""
+    the start found fired or gone (module docstring). `seqs` binds each kernel GTT to the
+    journal's GTT: the save's bindings, and for a GTT whose place was under way at the save
+    (none bound yet) the journal's GTT of the day with its kernel id
+    (`_session_restore_gtts.journal_rows`), which the place recorded before it was sent."""
     gtts = saved.live_state.get("gtts") or []
-    return fired_moves(gtts, saved.bindings, fired_seqs(deferred))
+    return fired_moves(gtts, seqs, fired_seqs(deferred))
 
 
 def fired_verdict(
@@ -96,4 +155,4 @@ def _toward(difference: int, move: int) -> bool:
     return difference * move > 0 and abs(difference) <= abs(move)
 
 
-__all__ = ["fired_moves", "fired_seqs", "fired_verdict", "saved_moves"]
+__all__ = ["SavedGtts", "fired_moves", "fired_seqs", "fired_verdict", "saved_gtts", "saved_moves"]
