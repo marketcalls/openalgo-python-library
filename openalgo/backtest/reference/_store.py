@@ -10,12 +10,11 @@ date after its table's as-of date warns the first time.
 The messages advise a caller of this API to supply data with `load_tables` (a user file or
 a symbol-master snapshot), a holiday list or a 'contract_dates' row. A run reads the
 built-in tables only, so inside `run_wording` its warnings and errors give the advice that
-run can follow (`run_advice`): one wording rule, here, with every phrase of the API's
-advice defined beside the words each run says in its place (`_RUN_WORDS`), and used by the
-messages of this package (`_terms`, `_resolve`, `expiry`), so the wordings cannot drift
-apart. A `bt.backtest` run (BACKTEST; `bt.optimize`, `bt.walk_forward` and `bt.robustness`
-too, which take its arguments) is told to pass the instrument with `instrument=` or a
-calendar with `calendar=`; a `bt.live` run (LIVE), which takes neither, to update openalgo.
+run can follow (`run_advice`): one wording rule, here, applying the words of each run
+(`_run_words`, where every phrase of the API's advice is defined beside them). A
+`bt.backtest` run (BACKTEST; `bt.optimize`, `bt.walk_forward` and `bt.robustness` too,
+which take its arguments) is told to pass the instrument with `instrument=` or a calendar
+with `calendar=`; a `bt.live` run (LIVE), which takes neither, to update openalgo.
 
 Which run is in progress is a context variable that `run_wording` sets for the length of
 the run, so every lookup inside it is worded for it with no argument threaded through the
@@ -32,6 +31,15 @@ from collections.abc import Iterable, Iterator, Sequence
 
 from ..errors import ConfigError, ReferenceDataError
 from ._rows import RefRow, status_counts, uncovered_ranges
+from ._run_words import (
+    BACKTEST,
+    HOLIDAY_LIST_ADVICE,
+    HOW_TO_SUPPLY,
+    LIVE,
+    PAST_AS_OF_ADVICE,
+    RUN_WORDS,
+    UNVERIFIED_ADVICE,
+)
 from ._schema import table_spec
 
 # Earlier in this tuple wins.
@@ -43,109 +51,24 @@ _MAX_KEYS_SHOWN = 40
 # Frames between warnings.warn and the caller of the public lookup method.
 WARNING_STACK_LEVEL = 4
 
-# ---- the advice of the API, and of each run in its place (module docstring) ---------------
-
-#: The runs, by the advice they can follow.
-BACKTEST, LIVE = "backtest", "live"
-
-_HOW_TO_SUPPLY = (
-    "Supply it with a user file (a CSV with the same columns as the built-in '{table}' "
-    "table) passed as load_tables(user_files=[path]), or record a symbol-master snapshot "
-    "with write_symbol_master_snapshot(client, directory) and pass "
-    "load_tables(snapshots=directory)."
-)
-#: The advice of an unverified row's warning, and of a row used past its table's as-of date
-#: (`RowStore.note_use`), to a caller of the API.
-_UNVERIFIED_ADVICE = (
-    "Confirm it against the exchange circular, or override it with a user file or a "
-    "symbol-master snapshot."
-)
-_PAST_AS_OF_ADVICE = "update openalgo, or supply a user file or a symbol-master snapshot."
-#: The advice of an expiry the calendar cannot place, in a year it has no holiday list for
-#: (`expiry`), to a caller of the API.
-_HOLIDAY_LIST_ADVICE = (
-    "Supply a holiday list for {year} to the calendar, or a 'contract_dates' row for the contract."
-)
-#: Words of the API's messages that name a source no run reads (`_terms`, `_resolve`).
-SNAPSHOT_SHARE = " and no trusted symbol-master snapshot lists it as a share"
-SYMBOLS_ROW_STATES = "so a 'symbols' row must state"
-
-#: What a `bt.backtest` run says in place of `_HOW_TO_SUPPLY`: pass the instrument itself.
-RUN_ADVICE = (
-    "Pass the instrument to the run with instrument=Instrument(...) (Instrument from "
-    "openalgo.backtest.reference) with the figure you have confirmed."
-)
-#: What a `bt.live` run says in its place: it takes no instrument= and no calendar=
-#: (`_live._plan_args.NOT_LIVE`), so a newer openalgo is the only source it reads.
-LIVE_ADVICE = (
-    "bt.live reads only the reference tables built into openalgo: update openalgo (pip "
-    "install -U openalgo); a contract they do not cover cannot be traded in bt.live yet."
-)
-_UPDATE = "update openalgo (pip install -U openalgo)"
-
-
-def _phrase(template: str, **fields: str) -> re.Pattern[str]:
-    """`template` as a pattern whose `{name}` fields match `fields[name]` (a pattern), each
-    as a named group the run's words may repeat."""
-    pattern = re.escape(template)
-    for name, matches in fields.items():
-        pattern = pattern.replace(re.escape(f"{{{name}}}"), f"(?P<{name}>{matches})")
-    return re.compile(pattern)
-
-
-_SUPPLY = _phrase(_HOW_TO_SUPPLY, table="[^']+")
-_HOLIDAYS = _phrase(_HOLIDAY_LIST_ADVICE, year="[0-9]+")
-#: Each phrase of the API's advice and what each run says in its place (`re.sub` templates).
-_RUN_WORDS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
-    BACKTEST: (
-        (_SUPPLY, RUN_ADVICE),
-        (_phrase(_UNVERIFIED_ADVICE), f"Confirm it against the exchange circular. {RUN_ADVICE}"),
-        (_phrase(_PAST_AS_OF_ADVICE), f"update openalgo. {RUN_ADVICE}"),
-        (
-            _HOLIDAYS,
-            r"Pass a calendar with the \g<year> holidays as calendar=, for example "
-            r"Calendar.from_openalgo(client, [\g<year>]) (Calendar from "
-            "openalgo.backtest.calendar), or pass the contract with instrument=Instrument(...) "
-            "(Instrument from openalgo.backtest.reference) with its expiry and last trading "
-            "day.",
-        ),
-        (_phrase(SNAPSHOT_SHARE), ""),
-        (_phrase(SYMBOLS_ROW_STATES), "so the instrument must state"),
-    ),
-    LIVE: (
-        (_SUPPLY, LIVE_ADVICE),
-        (
-            _phrase(_UNVERIFIED_ADVICE),
-            "Confirm it against the exchange circular; bt.live reads only the reference "
-            f"tables built into openalgo, so if it differs, {_UPDATE} before trading it.",
-        ),
-        (_phrase(_PAST_AS_OF_ADVICE), f"{_UPDATE}."),
-        (
-            _HOLIDAYS,
-            r"Update openalgo (pip install -U openalgo) for a calendar with the \g<year> "
-            "holidays: bt.live follows the calendar built into openalgo.",
-        ),
-        (_phrase(SNAPSHOT_SHARE), ""),
-        (_phrase(SYMBOLS_ROW_STATES), "so the instrument must state"),
-    ),
-}
 #: The run in progress (`run_wording`), None outside one. A context variable, set and reset
 #: by `run_wording` only (module docstring).
 _RUN: contextvars.ContextVar[str | None] = contextvars.ContextVar("reference_run", default=None)
 
 
 def _words_of(run: str) -> tuple[tuple[re.Pattern[str], str], ...]:
-    """The run's words (`_RUN_WORDS`). Raises ConfigError for a run of no known kind."""
-    if run not in _RUN_WORDS:
+    """The run's words (`_run_words.RUN_WORDS`). Raises ConfigError for a run of no known
+    kind."""
+    if run not in RUN_WORDS:
         raise ConfigError(f"no run of the kind {run!r}: the runs are {BACKTEST!r} and {LIVE!r}")
-    return _RUN_WORDS[run]
+    return RUN_WORDS[run]
 
 
 def run_advice(message: str, run: str) -> str:
     """`message`, a reference error's or warning's words, as the run `run` (BACKTEST or
     LIVE) says them: each phrase of the public reference API's advice (`load_tables`, a
     symbol-master snapshot, a holiday list or a 'contract_dates' row, which no run reads)
-    replaced by the advice that run can follow (`_RUN_WORDS`). The one rule of the
+    replaced by the advice that run can follow (`_run_words.RUN_WORDS`). The one rule of the
     wordings: the store's messages keep the API's advice. Raises ConfigError for a run of
     no known kind."""
     for api, words in _words_of(run):
@@ -179,12 +102,12 @@ class ReferenceDataWarning(UserWarning):
 
 def how_to_supply(table: str) -> str:
     """The sentence an error message ends with, saying how to add missing reference data."""
-    return _HOW_TO_SUPPLY.format(table=table)
+    return HOW_TO_SUPPLY.format(table=table)
 
 
 def holiday_list_advice(year: int) -> str:
     """The sentence an expiry the calendar cannot place in `year` ends with."""
-    return _HOLIDAY_LIST_ADVICE.format(year=year)
+    return HOLIDAY_LIST_ADVICE.format(year=year)
 
 
 def warn(message: str, stacklevel: int = WARNING_STACK_LEVEL) -> None:
@@ -352,7 +275,7 @@ class RowStore:
         if row.status == "unverified":
             warn(
                 f"reference data: {row.describe()} is unverified "
-                f"(source: {row.source or 'none'}). {_UNVERIFIED_ADVICE}"
+                f"(source: {row.source or 'none'}). {UNVERIFIED_ADVICE}"
             )
         as_of = self._as_of.get(row.table)
         past = as_of is not None and day > as_of and row.origin_class == "builtin"
@@ -362,7 +285,7 @@ class RowStore:
             warn(
                 f"reference data: {row.describe()} was last checked on {as_of.isoformat()} "
                 f"and is being used for {day.isoformat()}. The exchange may have changed it "
-                f"since: {_PAST_AS_OF_ADVICE}"
+                f"since: {PAST_AS_OF_ADVICE}"
             )
         return row
 
@@ -377,12 +300,9 @@ __all__ = [
     "WARNING_STACK_LEVEL",
     "ReferenceDataWarning",
     "RowStore",
+    # The run kinds `run_wording` takes (`_run_words`).
     "BACKTEST",
     "LIVE",
-    "LIVE_ADVICE",
-    "RUN_ADVICE",
-    "SNAPSHOT_SHARE",
-    "SYMBOLS_ROW_STATES",
     "best_origin",
     "holiday_list_advice",
     "how_to_supply",

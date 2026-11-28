@@ -157,13 +157,21 @@ def test_the_public_api_keeps_the_load_tables_advice_in_its_warnings(monkeypatch
 # --- every case a run can meet, by run (the lead's ruling N5e-3) -----------------------------
 
 ON = dt.date(2026, 10, 15)
-#: What a run says of an option on MCX up to its advice: no table gives MCX option terms.
+#: What a backtest says of an option on MCX up to its advice: no table gives MCX option
+#: terms.
 MCX_OPTION = (
     "No lot_size is known for CRUDEOIL16DEC266000CE on MCX on {day}. The built-in tables "
     "cover NFO and BFO contracts, MCX futures and NSE currency futures on USDINR, EURINR, "
     "GBPINR and JPYINR only. Elsewhere the lot unit differs between brokers, so the "
     "instrument must state lot_size, multiplier (rupees per one-rupee move per unit of "
     "quantity) and settlement for the exact contract. "
+)
+#: What bt.live says of it from the sentence after the built-in tables, which takes no
+#: instrument (review round 1 of unit N5e, finding 7).
+MCX_OPTION_LIVE = (
+    "Elsewhere the lot unit differs between brokers, so bt.live cannot trade it without the "
+    "lot_size, multiplier (rupees per one-rupee move per unit of quantity) and settlement for "
+    "the exact contract. "
 )
 #: The words for an expiry of NIFTY on a calendar without a holiday list for 2026, up to
 #: the date it could not place.
@@ -241,6 +249,20 @@ def test_a_sweep_gives_the_advice_of_a_backtest():
     assert words == MCX_OPTION.format(day=ON) + RUN_ADVICE
 
 
+def test_a_walk_forward_gives_the_advice_of_a_backtest():
+    # Review round 1 of unit N5e, finding 9: its folds are backtests of their own windows.
+    words = refusal(bt.walk_forward, SweptMcxOption, workers=1)
+
+    assert words.endswith(RUN_ADVICE)
+    assert "load_tables" not in words
+
+
+def test_the_robustness_checks_give_the_advice_of_a_backtest():
+    words = refusal(bt.robustness, McxOption, workers=1, checks="quick")
+
+    assert words == MCX_OPTION.format(day=ON) + RUN_ADVICE
+
+
 def test_a_live_run_never_advises_an_argument_bt_live_refuses():
     # bt.live resolves the instruments of its plan before it reads the client; the day in
     # the words is today's, so the words are compared from the sentence after it.
@@ -248,8 +270,8 @@ def test_a_live_run_never_advises_an_argument_bt_live_refuses():
         bt.live(McxOption, None, capital=1_000_000, max_daily_loss=10_000)
 
     words = str(refused.value)
-    assert words.endswith(MCX_OPTION.split(" only. ")[1] + LIVE_ADVICE)
-    assert "instrument=" not in words
+    assert words.endswith(MCX_OPTION_LIVE + LIVE_ADVICE)
+    assert "instrument" not in words
 
 
 @pytest.mark.parametrize(("run", "advice"), [(BACKTEST, RUN_ADVICE), (LIVE, LIVE_ADVICE)])

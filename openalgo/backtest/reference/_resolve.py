@@ -24,7 +24,8 @@ from .._protocols import SessionCalendar
 from ..errors import ConfigError, ReferenceDataError
 from . import tick_rules
 from ._rows import RefRow
-from ._store import SYMBOLS_ROW_STATES, how_to_supply, warn
+from ._run_words import SYMBOLS_ROW_STATES
+from ._store import how_to_supply, warn
 from ._term_sources import (
     CashSource,
     ContractTableSource,

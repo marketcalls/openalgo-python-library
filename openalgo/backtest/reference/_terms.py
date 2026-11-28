@@ -21,7 +21,8 @@ from dataclasses import dataclass
 
 from ..errors import ConfigError, ReferenceDataError
 from ._rows import RefRow
-from ._store import SNAPSHOT_SHARE, RowStore, best_origin, how_to_supply, warn
+from ._run_words import SNAPSHOT_SHARE
+from ._store import RowStore, best_origin, how_to_supply, warn
 from .instruments import UNIT_MULTIPLIER
 from .snapshot_store import TRUSTED_EXCHANGES, SnapshotStore
 from .symbols import LISTED_DERIVATIVE_EXCHANGES, ParsedSymbol, SymbolError, parse_symbol
