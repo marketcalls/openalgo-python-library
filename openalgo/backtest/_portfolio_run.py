@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ._entry_bars import announce_no_entry_bar
 from ._messages import counted
 from ._pipeline import begin, conclude, load
 from ._portfolio_driver import drive_fund
@@ -230,6 +231,8 @@ def run_portfolio(strategy: Any, client: Any, args: Mapping[str, Any]) -> Portfo
         )
     }
     announce(results)
+    for name, prepared in zip(plan.names, runs, strict=True):
+        announce_no_entry_bar(prepared.warnings, strategy=name)
     benchmark = runs[0].benchmark
     closes = None if benchmark is None else benchmark.closes
     return PortfolioResult(plan.account, results, records, benchmark=closes, run_warnings=notes)

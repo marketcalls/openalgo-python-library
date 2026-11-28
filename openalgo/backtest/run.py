@@ -44,6 +44,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from ._entry_bars import announce_no_entry_bar
 from ._live_verbs import live, record
 from ._messages import not_supported, one_strategy_only
 from ._pipeline import execute, prepare
@@ -325,6 +326,7 @@ def _run(strategy: type[Strategy], client: Any, args: dict[str, Any]) -> Result:
     result = execute(strategy, prepared, args, record=record)
     announce_unplaced(result)
     announce_wait(result)
+    announce_no_entry_bar(prepared.warnings)
     return result
 
 

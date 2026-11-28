@@ -51,6 +51,7 @@ from ._conditions import drive_conditions, evaluation_path, has_conditions
 from ._context import RunContext, RunData
 from ._driver import drive
 from ._engine import build_engine, call
+from ._entry_bars import no_entry_bar
 from ._expired_contracts import expired_contracts
 from ._expiry_check import check_listed_expiries
 from ._futures import attach
@@ -229,6 +230,8 @@ def load(checked: CheckedRun, client: Any, args: dict[str, Any]) -> PreparedRun:
     extra.append(() if benchmark is None else benchmark.warnings)
     exits = positional_exits(instruments, calendar)
     extra.append(exits.warnings)
+    no_entry = no_entry_bar(plan, calendar)
+    extra.append(() if no_entry is None else (no_entry,))
     return PreparedRun(
         plan=plan,
         calendar=checked.calendar,
