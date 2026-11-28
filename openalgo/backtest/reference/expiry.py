@@ -24,7 +24,7 @@ from .._protocols import SessionCalendar
 from ..errors import CalendarError, ConfigError, ReferenceDataError
 from ._rows import RefRow
 from ._schema import NO_SERIES, SERIES, WEEKDAYS
-from ._store import RowStore, warn
+from ._store import RowStore, holiday_list_advice, warn
 
 RULES_TABLE = "expiry_rules"
 DATES_TABLE = "contract_dates"
@@ -109,8 +109,7 @@ def _template_error(context: Context, day: _dt.date) -> ReferenceDataError:
     return ReferenceDataError(
         f"The calendar has no holiday list for {context.exchange} in {day.year} (coverage "
         f"'template'), so whether {day.isoformat()} is a trading day is not known and no "
-        f"expiry of {context.underlying} can be placed by it. Supply a holiday list for "
-        f"{day.year} to the calendar, or a 'contract_dates' row for the contract."
+        f"expiry of {context.underlying} can be placed by it. {holiday_list_advice(day.year)}"
     )
 
 

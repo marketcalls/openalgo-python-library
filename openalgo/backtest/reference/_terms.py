@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from ..errors import ConfigError, ReferenceDataError
 from ._rows import RefRow
-from ._store import RowStore, best_origin, how_to_supply, warn
+from ._store import SNAPSHOT_SHARE, RowStore, best_origin, how_to_supply, warn
 from .instruments import UNIT_MULTIPLIER
 from .snapshot_store import TRUSTED_EXCHANGES, SnapshotStore
 from .symbols import LISTED_DERIVATIVE_EXCHANGES, ParsedSymbol, SymbolError, parse_symbol
@@ -142,8 +142,8 @@ def underlying_kind(sources: Sources, underlying: str, exchange: str, day: _dt.d
         return "stock"
     raise ReferenceDataError(
         f"Whether {underlying} on {exchange} is an index, a stock or an ETF is not known on "
-        f"{day.isoformat()}: no 'underlyings' row covers it and no trusted symbol-master "
-        f"snapshot lists it as a share. {how_to_supply(UNDERLYINGS_TABLE)}"
+        f"{day.isoformat()}: no 'underlyings' row covers it{SNAPSHOT_SHARE}. "
+        f"{how_to_supply(UNDERLYINGS_TABLE)}"
     )
 
 
