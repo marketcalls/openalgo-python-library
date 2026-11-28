@@ -28,7 +28,6 @@ report never holds two pools.
 
 from __future__ import annotations
 
-import multiprocessing
 import os
 import pickle
 from collections.abc import Sequence
@@ -40,7 +39,8 @@ import numpy as np
 import pandas as pd
 
 from .._arrays import made_by
-from .._sweep_pool import START_METHOD, portable, split
+from .._sweep_pool import portable, split
+from .._worker_pool import worker_pool
 from ..errors import DataError
 from ._exit_draws import ExitDraws
 from ._generate_noisy import Noise, noisy, ranges
@@ -277,8 +277,7 @@ class Reruns:
 
     def _executor(self) -> ProcessPoolExecutor:
         if self._pool[0] is None:
-            context = multiprocessing.get_context(START_METHOD)
-            self._pool[0] = ProcessPoolExecutor(max_workers=self._workers.count, mp_context=context)
+            self._pool[0] = worker_pool(self._workers.count)
         return self._pool[0]
 
     def close(self) -> None:

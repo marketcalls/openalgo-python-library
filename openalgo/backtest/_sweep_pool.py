@@ -1,7 +1,8 @@
 """The worker processes of `bt.optimize` (03-architecture 5).
 
-Process pools use the spawn start method, the only one Windows has, everywhere: a
-worker starts a fresh interpreter and imports what it runs. The strategy class (and an
+The pool is started by `_worker_pool.worker_pool` (spawn, the only start method Windows
+has, everywhere; each worker single-threaded in its numerics): a worker starts a fresh
+interpreter and imports what it runs. The strategy class (and an
 objective function) therefore reach a worker by module and name, so they must be
 importable from a module. A class defined in a notebook, an interactive session or
 inside a function is not; it is sent by value with cloudpickle when cloudpickle is
@@ -23,11 +24,9 @@ come back one at a time (`run_combinations`, `run_in_pool`), not as one list.
 from __future__ import annotations
 
 import importlib.util
-import multiprocessing
 import pickle
 import sys
 from collections.abc import Callable, Iterator
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,9 +35,8 @@ import pandas as pd
 from ._causality_checks import IndicatorChecks
 from ._objective import evaluate
 from ._pipeline import PreparedRun, execute
+from ._worker_pool import worker_pool
 from .errors import ConfigError
-
-START_METHOD = "spawn"
 
 
 def _importable(target: Any) -> bool:
@@ -152,8 +150,7 @@ def split(combinations: list[dict[str, Any]], parts: int) -> list[list[dict[str,
 def run_in_pool(chunks: list[Chunk], workers: int) -> Iterator[Measured]:
     """Run the chunks in `workers` spawned processes; each combination in chunk order,
     as its chunk comes back, taken out of the chunk as it is handed on."""
-    context = multiprocessing.get_context(START_METHOD)
-    with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+    with worker_pool(workers) as pool:
         for measured in pool.map(run_chunk, chunks):
             measured.reverse()
             while measured:
