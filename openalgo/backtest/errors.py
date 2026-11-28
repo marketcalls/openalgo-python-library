@@ -185,10 +185,13 @@ class EntryWindowWarning(UserWarning):
     """No bar of an MIS strategy's interval closes inside the MIS entry window
     (`entry_from` up to before `entry_until`) in any session of the run, so no entry the
     strategy decides at a bar close can be placed, whatever its signals: on NFO, 6h bars
-    close at 15:15 and 15:30, after entries stop at 15:00. `bt.backtest` issues it once,
-    at the end of such a run, with the interval, the window and what to do; the same line
-    is in `result.warnings`. A warning, not an error: the result is still returned.
-    Silence it with `warnings.simplefilter("ignore", EntryWindowWarning)`."""
+    close at 15:15 and 15:30, after entries stop at 15:00. Or every bar close inside the
+    window is at or after `square_off`, so each entry is squared off as it fills. A
+    strategy that registers a timer (`self.at`, `self.every`) decides at its own times and
+    is not warned. `bt.backtest` issues it once, at the end of such a run, with the
+    interval, the window and what to do; the same line is in `result.warnings`. A
+    warning, not an error: the result is still returned. Silence it with
+    `warnings.simplefilter("ignore", EntryWindowWarning)`."""
 
 
 class WarmUpWarning(UserWarning):

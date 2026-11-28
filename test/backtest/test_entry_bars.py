@@ -12,7 +12,11 @@ test here pins the rule with a 10-bar EMA, whose warm-up is 128 bars
 
 What the ruling adds: a run in which no bar of the strategy's interval closes inside the
 MIS entry window in any session says so once, naming the interval, the window and why
-(`EntryWindowWarning`, and the same line in `result.warnings`).
+(`EntryWindowWarning`, and the same line in `result.warnings`). Review round 1 of unit
+N5e adds: a run that enters from a timer is not judged (finding 1); a long session's bar
+closes are named by the first few and the last (finding 5); and a square_off at or before
+every bar close inside the window, which squares off each entry as it fills, is said in a
+line of its own (finding 6).
 
 The bars are 1-minute NIFTY November 2024 futures bars of NFO's 09:15 to 15:30 sessions, so
 each session has 7 hourly bars, closing at 10:15, 11:15, 12:15, 13:15, 14:15, 15:15 and
@@ -168,22 +172,26 @@ def test_the_same_warm_up_on_15m_bars_is_done_in_the_sixth_session():
 
 
 def no_entry(interval: str, window: str, closes: str, product: str = "NRML") -> str:
-    """The line of a run on `interval` bars that can place no MIS entry."""
+    """The line of a run on `interval` bars that can place no MIS entry; `closes` names the
+    bar closes of the first session, 2024-09-02."""
     return (
         f"No MIS entry can be placed: no {interval} bar closes inside the MIS entry window, "
         f"{window} (entry_from to entry_until), in any session of the run. The strategy "
-        f"decides at the close of each of its bars ({closes} IST on 2024-09-02), and an MIS "
-        "entry is placed only when it is decided from entry_from up to before entry_until. "
-        "Use a shorter interval, give entry_from and entry_until a window that holds a bar "
-        f'close, or trade product="{product}".'
+        f"decides at the close of each of its bars ({closes}), and an MIS entry is placed "
+        "only when it is decided from entry_from up to before entry_until. Use a shorter "
+        "interval, give entry_from and entry_until a window that holds a bar close, or "
+        f'trade product="{product}".'
     )
+
+
+HOURLY_CLOSES = "10:15, 11:15, 12:15, 13:15, 14:15, 15:15 and 15:30 IST on 2024-09-02"
 
 
 def test_an_interval_whose_bars_all_close_at_or_after_entry_until_is_warned_once():
     # 6h bars: 09:15 to 15:15 and 15:15 to 15:30.
     result, caught = run(BuyWhenFlat, "6h", "MIS")
 
-    line = no_entry("6h", "09:15 to 15:00", "15:15 and 15:30")
+    line = no_entry("6h", "09:15 to 15:00", "15:15 and 15:30 IST on 2024-09-02")
     assert told(caught, EntryWindowWarning) == [line]
     assert line in result.warnings
     assert len(result.trades) == 0
@@ -192,15 +200,66 @@ def test_an_interval_whose_bars_all_close_at_or_after_entry_until_is_warned_once
 def test_a_window_that_holds_no_bar_close_is_warned():
     _, caught = run(BuyWhenFlat, "1h", "MIS", entry_until="09:30")
 
-    closes = "10:15, 11:15, 12:15, 13:15, 14:15, 15:15 and 15:30"
-    assert told(caught, EntryWindowWarning) == [no_entry("1h", "09:15 to 09:30", closes)]
+    assert told(caught, EntryWindowWarning) == [no_entry("1h", "09:15 to 09:30", HOURLY_CLOSES)]
 
 
 def test_an_entry_from_after_entry_until_is_warned():
     _, caught = run(BuyWhenFlat, "1h", "MIS", entry_from="15:20")
 
-    closes = "10:15, 11:15, 12:15, 13:15, 14:15, 15:15 and 15:30"
-    assert told(caught, EntryWindowWarning) == [no_entry("1h", "15:20 to 15:00", closes)]
+    assert told(caught, EntryWindowWarning) == [no_entry("1h", "15:20 to 15:00", HOURLY_CLOSES)]
+
+
+def test_a_long_session_is_named_by_its_first_bar_closes_and_its_last():
+    # 375 one-minute bars a session, closing from 09:16 to 15:30.
+    _, caught = run(BuyWhenFlat, "1m", "MIS", entry_from="15:20")
+
+    closes = "09:16, 09:17, 09:18, ... and 15:30 IST on 2024-09-02, 375 bars"
+    assert told(caught, EntryWindowWarning) == [no_entry("1m", "15:20 to 15:00", closes)]
+
+
+class BuyAtTen(bt.Strategy):
+    """Buys one lot at 10:00 each session while flat, from a timer."""
+
+    symbol, exchange = CONTRACT, "NFO"
+
+    def init(self):
+        self.at("10:00", self.enter)
+
+    def enter(self):
+        if self.position.is_flat:
+            self.buy(qty=25)
+
+    def on_bar(self, bar):
+        pass
+
+
+def test_a_run_that_enters_from_a_timer_is_not_warned():
+    # Review round 1 of unit N5e, finding 1: 6h bars leave no bar close to enter on, but
+    # a timer decides at its own time, here inside the window.
+    result, caught = run(BuyAtTen, "6h", "MIS")
+
+    assert clock(result.trades["entry_time"]) == ["10:00"] * 5
+    assert told(caught, EntryWindowWarning) == []
+    assert not any(line.startswith("No MIS") for line in result.warnings)
+
+
+def test_a_square_off_before_every_bar_close_in_the_window_is_warned_once():
+    # Review round 1 of unit N5e, finding 6: each entry fills at a bar close after 10:00,
+    # so it is squared off at the instant it fills.
+    result, caught = run(BuyWhenFlat, "1h", "MIS", square_off="10:00")
+
+    line = (
+        "No MIS position can be held: every 1h bar close inside the MIS entry window, 09:15 "
+        "to 15:00 (entry_from to entry_until), is at or after square_off 10:00, in every "
+        "session of the run. The strategy decides at the close of each of its bars "
+        f"({HOURLY_CLOSES}), and an entry decided at a bar close fills at that instant, so "
+        "each MIS entry is squared off as it fills: every trade is a round trip of no length "
+        "that pays its charges. Give square_off a time after a bar close inside the window, "
+        'use a shorter interval, or trade product="NRML".'
+    )
+    assert clock(result.trades["entry_time"]) == clock(result.trades["exit_time"])
+    assert told(caught, EntryWindowWarning) == [line]
+    assert line in result.warnings
 
 
 @pytest.mark.parametrize(
@@ -209,15 +268,42 @@ def test_an_entry_from_after_entry_until_is_warned():
         ("1h", "MIS", {}),
         ("4h", "MIS", {}),
         ("6h", "NRML", {}),
-        ("1h", "MIS", {"square_off": "10:00"}),
+        ("1h", "MIS", {"square_off": "10:16"}),
     ],
-    ids=["hourly", "four-hourly", "not MIS", "square-off before the entries"],
+    ids=["hourly", "four-hourly", "not MIS", "square-off after the first bar close"],
 )
 def test_a_run_with_a_bar_to_enter_on_is_not_warned(interval, product, settings):
     result, caught = run(BuyWhenFlat, interval, product, **settings)
 
     assert told(caught, EntryWindowWarning) == []
-    assert not any(line.startswith("No MIS entry") for line in result.warnings)
+    assert not any(line.startswith("No MIS") for line in result.warnings)
+
+
+#: The 22 NSE sessions of September 2024.
+SEPTEMBER = list(default_calendar().sessions("NSE", "2024-09-01", "2024-09-30")["date"])
+
+
+class DailyBuy(bt.Strategy):
+    """Buys one share at every daily close while flat."""
+
+    symbol, exchange, interval, product = "SBIN", "NSE", "D", "MIS"
+
+    def on_bar(self, bar):
+        if self.position.is_flat:
+            self.buy(qty=1)
+
+
+def test_a_daily_mis_run_is_warned_with_the_close_of_its_first_session():
+    days = pd.DatetimeIndex([pd.Timestamp(day, tz="Asia/Kolkata") for day in SEPTEMBER])
+    bars = pd.DataFrame(
+        {"open": 800.0, "high": 801.0, "low": 799.0, "close": 800.0, "volume": 1000.0}, index=days
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        bt.backtest(DailyBuy, data=bars, capital=100_000, costs=None, slippage=0)
+
+    line = no_entry("D", "09:15 to 15:00", "15:30 IST on 2024-09-02", product="CNC")
+    assert told(caught, EntryWindowWarning) == [line]
 
 
 class SixHourly(BuyWhenFlat):
@@ -245,5 +331,5 @@ def test_a_strategy_of_several_with_no_bar_to_enter_on_is_named_in_its_warning()
             slippage=0,
         )
 
-    line = no_entry("6h", "09:15 to 15:00", "15:15 and 15:30")
+    line = no_entry("6h", "09:15 to 15:00", "15:15 and 15:30 IST on 2024-09-02")
     assert told(caught, EntryWindowWarning) == [f"SixHourly: {line}"]

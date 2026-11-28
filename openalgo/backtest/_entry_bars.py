@@ -1,4 +1,5 @@
-"""Whether an MIS run leaves its strategy any bar to enter on (the lead's ruling N5e-4).
+"""Whether an MIS run leaves its strategy any bar to enter on and hold a position from
+(the lead's ruling N5e-4; review round 1 of unit N5e, findings 1, 5 and 6).
 
 An MIS entry is placed only when it is decided inside its session's entry window, from
 `entry_from` up to before `entry_until` (the kernel's `EntryWindow`: the decision instant at
@@ -9,24 +10,39 @@ close (`Calendar.union_grid`). So an interval whose bars all close at or after
 `entry_until` (6h on NFO: 15:15 and 15:30, with entries until 15:00; any daily bar, which
 closes at the session close), or a window that holds no bar close (`entry_until="09:30"`
 on hourly bars, whose first bar closes at 10:15), leaves no bar on which an entry can be
-placed: the run makes no trades whatever its signals. When that holds in every session of
-the run, the run says so once (`no_entry_bar` gives the line of `result.warnings`,
-`announce_no_entry_bar` issues it as an `EntryWindowWarning`), naming the interval, the
-window and why.
+placed: the run makes no trades whatever its signals (`NO_ENTRY`).
 
-Only an MIS run has an entry window. An entry decided by a timer (`self.at`, `self.every`)
-is not decided at a bar close and is not judged here.
+An MIS position is squared off at `square_off`, and an entry decided at a bar close inside
+the session fills at that instant, the next bar's open; one that fills at or after
+`square_off` is squared off as it fills. So a `square_off` at or before every bar close
+inside the window leaves no bar from which a position can be held: each trade is a round
+trip of no length that pays its charges (`NO_HOLD`). A close that ends its session fills at
+the next session's open, before that session's square-off, so it is never judged so.
+
+When either holds in every session of the run, the run says so once (`no_entry_bar` gives
+the line, `announce_no_entry_bar` issues it as an `EntryWindowWarning`), naming the
+interval, the window and why. A timer (`self.at`, `self.every`) decides at its own time,
+not at a bar close, so the line is kept only by a run whose strategy registered none
+(`entry_bar_warnings`, once `init` has run). Only an MIS run has an entry window.
+
+The check reads the whole run's grid at once, after the first session alone, which settles
+almost every run that can enter; so a run that cannot (any daily MIS run) pays for one
+grid of the run, not one per session.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import warnings
-from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
-from ._calendar_convert import to_seconds
-from ._intraday_assumptions import intraday_times
+import numpy as np
+import pandas as pd
+
+from ._calendar_convert import to_day, to_seconds
+from ._intraday_assumptions import TIMES, intraday_times
 from ._layout import NANOS_PER_SECOND, parse_interval
 from ._market import PACKAGE_DIR
 from ._messages import spoken_list
@@ -37,85 +53,186 @@ from ._settings import DERIVATIVE_EXCHANGES
 from .data._sessions import day_start_ns
 from .errors import EntryWindowWarning
 
-#: How the line starts, which `announce_no_entry_bar` finds it by.
+#: How the line of a run that can place no MIS entry starts.
 NO_ENTRY = "No MIS entry can be placed"
-#: The grid of a daily or longer interval: each of its bars closes at a session's close.
+#: How the line of a run whose every MIS entry is squared off as it fills starts.
+NO_HOLD = "No MIS position can be held"
+#: The grid of a daily interval: each of its bars closes at a session's close.
 DAILY = "D"
+#: A session's bar closes are named in full up to this many: an hourly NSE or NFO session
+#: has 7 bars, so every close of an hourly or longer interval is named.
+CLOSES_NAMED = 8
+#: A longer session is named by this many first closes, "...", its last and its count.
+FIRST_CLOSES = 3
 
 
-def _bar_closes(calendar: Any, exchange: str, interval: str, day: dt.date) -> list[int]:
-    """The closes (UTC nanoseconds) of the strategy bars of the session on `day`."""
-    grid = DAILY if parse_interval(interval)[0] != "intraday" else interval
-    frame = calendar.union_grid(exchange, day, day, base=grid)
-    return [int(close) for close in frame[f"close_{frame.attrs['exchanges'][0]}"]]
+@dataclass(frozen=True)
+class _Grid:
+    """The strategy bars of the sessions from `first_day` on, in time order: each bar's
+    close and the entry window of its session (UTC nanoseconds: `entry_from`,
+    `entry_until`, `square_off`), whether the bar ends its session, and its session's
+    number among them (0 for `first_day`)."""
+
+    first_day: dt.date
+    closes: np.ndarray
+    entry_from: np.ndarray
+    entry_until: np.ndarray
+    square_off: np.ndarray
+    ends_session: np.ndarray
+    session: np.ndarray
+
+    def first_session(self) -> _Grid:
+        """The bars of the first session alone."""
+        first = self.session == 0
+        columns = ("closes", "entry_from", "entry_until", "square_off", "ends_session")
+        kept = {name: getattr(self, name)[first] for name in (*columns, "session")}
+        return dataclasses.replace(self, **kept)
+
+    def can_enter(self) -> np.ndarray:
+        """Per bar: an entry decided at its close is placed."""
+        return (self.entry_from <= self.closes) & (self.closes < self.entry_until)
+
+    def can_hold(self) -> np.ndarray:
+        """Per bar: an entry decided at its close is placed and fills before the
+        square-off (module docstring)."""
+        return self.can_enter() & ((self.closes < self.square_off) | self.ends_session)
 
 
-def _on(day: dt.date, clock: str, what: str) -> int:
-    """The IST clock time `clock` ("HH:MM") on `day`, as UTC nanoseconds."""
-    return int(day_start_ns(day)) + to_seconds(clock, what=what) * NANOS_PER_SECOND
+def _clock_ns(clock: str, what: str) -> int:
+    """An IST clock time "HH:MM" as nanoseconds after IST midnight."""
+    return to_seconds(clock, what=what) * NANOS_PER_SECOND
 
 
-def _window(calendar: Any, plan: RunPlan, day: dt.date) -> tuple[int, int] | None:
-    """The MIS entry window of the session on `day` (UTC nanoseconds, `entry_from` up to
-    before `entry_until`) as the kernel sets it: a time given to the run, on that day, else
-    the session's open and the calendar's dated default. None without a default."""
-    opens = calendar.session(plan.exchange, day)[0]
-    start = opens if plan.entry_from is None else _on(day, plan.entry_from, "entry_from")
-    if plan.entry_until is not None:
-        return start, _on(day, plan.entry_until, "entry_until")
-    defaults = calendar.intraday_times(plan.exchange, day)
-    return None if defaults is None else (start, defaults.entry_until)
+def _session_times(
+    calendar: Any, plan: RunPlan, sessions: pd.DataFrame, midnights: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """(entry_from, entry_until, square_off) of each of `sessions` (`Calendar.sessions`,
+    whose IST midnights are `midnights`) as the kernel sets them: a time given to the run,
+    on that day, else the session's open and the calendar's dated defaults. None when a
+    session has no default (the kernel refuses that run)."""
+    given = {
+        name: None if clock is None else midnights + _clock_ns(clock, name)
+        for name, clock in (
+            ("entry_from", plan.entry_from),
+            ("entry_until", plan.entry_until),
+            ("square_off", plan.square_off),
+        )
+    }
+    until, square_off = given["entry_until"], given["square_off"]
+    if until is None or square_off is None:
+        defaults = [calendar.intraday_times(plan.exchange, day) for day in sessions["date"]]
+        if any(default is None for default in defaults):
+            return None
+        if until is None:
+            until = np.array([default.entry_until for default in defaults], dtype=np.int64)
+        if square_off is None:
+            square_off = np.array([default.square_off for default in defaults], dtype=np.int64)
+    opens = sessions["open"].to_numpy(np.int64)
+    starts = opens if given["entry_from"] is None else given["entry_from"]
+    return starts, until, square_off
 
 
-def _can_enter(calendar: Any, plan: RunPlan, day: dt.date) -> bool:
-    """Whether a bar of the session on `day` closes inside its entry window."""
-    window = _window(calendar, plan, day)
-    if window is None:
-        return True  # no window to judge: the kernel refuses the run for it
-    start, until = window
-    closes = _bar_closes(calendar, plan.exchange, plan.interval, day)
-    return any(start <= close < until for close in closes)
+def _grid_of(calendar: Any, plan: RunPlan, first: dt.date, last: dt.date) -> _Grid | None:
+    """The strategy bars of the sessions from `first` to `last` with their windows; None
+    without a session or without a window to judge."""
+    sessions = calendar.sessions(plan.exchange, first, last)
+    if sessions.empty:
+        return None
+    day_numbers = np.array([to_day(day) for day in sessions["date"]], dtype=np.int64)
+    times = _session_times(calendar, plan, sessions, day_start_ns(day_numbers))
+    if times is None:
+        return None
+    base = DAILY if parse_interval(plan.interval)[0] != "intraday" else plan.interval
+    frame = calendar.union_grid(plan.exchange, first, last, base=base)
+    closes = frame[f"close_{frame.attrs['exchanges'][0]}"].to_numpy(np.int64)
+    bar_days = frame["date"].to_numpy("datetime64[D]").astype(np.int64)
+    of_bar = np.searchsorted(day_numbers, bar_days)
+    ends = closes == sessions["close"].to_numpy(np.int64)[of_bar]
+    entry_from, entry_until, square_off = (column[of_bar] for column in times)
+    first_day = sessions["date"].iloc[0]
+    return _Grid(first_day, closes, entry_from, entry_until, square_off, ends, of_bar)
+
+
+def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
+    """(`NO_ENTRY` or `NO_HOLD`, the bars of the first session) for an MIS run of `plan`
+    that leaves no bar to enter on and hold from in any session, else None. The first
+    session alone settles almost every run that can (module docstring)."""
+    if plan.product != MIS:
+        return None
+    opening = _grid_of(calendar, plan, plan.start, plan.start)
+    if opening is not None and opening.can_hold().any():
+        return None
+    whole = _grid_of(calendar, plan, plan.start, plan.end)
+    if whole is None or whole.can_hold().any():
+        return None
+    return (NO_HOLD if whole.can_enter().any() else NO_ENTRY), whole.first_session()
+
+
+def _closes_named(grid: _Grid) -> str:
+    """The bar closes of the first session as the line names them: "10:15, 11:15 and
+    15:30 IST on 2024-09-02", or with more than `CLOSES_NAMED` bars "09:16, 09:17, 09:18,
+    ... and 15:30 IST on 2024-09-02, 375 bars"."""
+    clocks = [ist_time(int(close)).strftime("%H:%M") for close in grid.closes]
+    day = grid.first_day
+    if len(clocks) <= CLOSES_NAMED:
+        return f"{spoken_list(clocks)} IST on {day}"
+    named = ", ".join(clocks[:FIRST_CLOSES])
+    return f"{named}, ... and {clocks[-1]} IST on {day}, {len(clocks)} bars"
 
 
 def no_entry_bar(plan: RunPlan, calendar: Any) -> str | None:
     """The line of an MIS run of `plan` on `calendar` (a `Calendar`) in which no bar of the
-    strategy's interval closes inside the entry window in any session, or None when the
-    run is not MIS, has no session, or has a bar to enter on (module docstring). For
-    example "No MIS entry can be placed: no 6h bar closes inside the MIS entry window,
-    09:15 to 15:00 (entry_from to entry_until), in any session of the run. ..."."""
-    if plan.product != MIS:
+    strategy's interval closes inside the entry window in any session (`NO_ENTRY`), or every
+    one that does is at or after the square-off (`NO_HOLD`); None when the run is not MIS,
+    has no session, or has a bar to enter on and hold from (module docstring). For example
+    "No MIS entry can be placed: no 6h bar closes inside the MIS entry window, 09:15 to
+    15:00 (entry_from to entry_until), in any session of the run. ...". Timers are not
+    judged here (`entry_bar_warnings`)."""
+    judged = _judged(calendar, plan)
+    if judged is None:
         return None
-    days = list(calendar.sessions(plan.exchange, plan.start, plan.end)["date"])
-    if not days or any(_can_enter(calendar, plan, day) for day in days):
-        return None
-    given = {"entry_from": plan.entry_from, "entry_until": plan.entry_until, "square_off": None}
+    kind, opening = judged
+    given = {name: getattr(plan, name) for name in TIMES}
     stated = intraday_times(calendar, plan.exchange, plan.start, plan.end, given)
-    first = days[0]
-    closes = _bar_closes(calendar, plan.exchange, plan.interval, first)
-    clocks = [ist_time(close).strftime("%H:%M") for close in closes]
+    window = f"{stated['entry_from']} to {stated['entry_until']} (entry_from to entry_until)"
+    closes = _closes_named(opening)
     overnight = NRML if plan.exchange in DERIVATIVE_EXCHANGES else CNC
+    if kind == NO_ENTRY:
+        return (
+            f"{NO_ENTRY}: no {plan.interval} bar closes inside the MIS entry window, {window}, "
+            "in any session of the run. The strategy decides at the close of each of its bars "
+            f"({closes}), and an MIS entry is placed only when it is decided from entry_from "
+            "up to before entry_until. Use a shorter interval, give entry_from and entry_until "
+            f'a window that holds a bar close, or trade product="{overnight}".'
+        )
     return (
-        f"{NO_ENTRY}: no {plan.interval} bar closes inside the MIS entry window, "
-        f"{stated['entry_from']} to {stated['entry_until']} (entry_from to entry_until), in "
-        "any session of the run. The strategy decides at the close of each of its bars "
-        f"({spoken_list(clocks)} IST on {first}), and an MIS entry is placed only when it is "
-        "decided from entry_from up to before entry_until. Use a shorter interval, give "
-        "entry_from and entry_until a window that holds a bar close, or trade "
+        f"{NO_HOLD}: every {plan.interval} bar close inside the MIS entry window, {window}, is "
+        f"at or after square_off {stated['square_off']}, in every session of the run. The "
+        f"strategy decides at the close of each of its bars ({closes}), and an entry decided "
+        "at a bar close fills at that instant, so each MIS entry is squared off as it fills: "
+        "every trade is a round trip of no length that pays its charges. Give square_off a "
+        "time after a bar close inside the window, use a shorter interval, or trade "
         f'product="{overnight}".'
     )
 
 
-def announce_no_entry_bar(run_warnings: Iterable[str], strategy: str | None = None) -> None:
-    """Issue the line of a finished run (`no_entry_bar`) as one EntryWindowWarning
-    attributed to the caller's line, or nothing when the run had a bar to enter on.
-    `run_warnings` are the warnings the run was prepared with (`PreparedRun.warnings`,
-    which `result.warnings` holds; reading `result.warnings` would compute the quick
-    overfitting checks); `strategy`, when given, is the name the warning starts with (a
-    strategy of a portfolio run)."""
-    for line in run_warnings:
-        if line.startswith(NO_ENTRY):
+def entry_bar_warnings(line: str | None, timers: Any) -> tuple[str, ...]:
+    """The line of `no_entry_bar` as a finished run keeps it among its warnings: kept by a
+    run whose strategy registered no timer (`timers`, the run's `_timers.Timers`), which
+    can decide only at its bar closes (module docstring); none otherwise."""
+    return () if line is None or len(timers) else (line,)
+
+
+def announce_no_entry_bar(result: Any, strategy: str | None = None) -> None:
+    """Issue the line a finished run kept (`entry_bar_warnings`) as one
+    EntryWindowWarning attributed to the caller's line, or nothing when it kept none.
+    `result` is the run's `Result` (its own warnings are read: `result.warnings` would
+    compute the quick overfitting checks); `strategy`, when given, is the name the warning
+    starts with (a strategy of a portfolio run)."""
+    for line in result._warnings:
+        if line.startswith((NO_ENTRY, NO_HOLD)):
             told = line if strategy is None else f"{strategy}: {line}"
             warnings.warn(told, EntryWindowWarning, skip_file_prefixes=(PACKAGE_DIR,))
 
 
-__all__ = ["NO_ENTRY", "announce_no_entry_bar", "no_entry_bar"]
+__all__ = ["NO_ENTRY", "NO_HOLD", "announce_no_entry_bar", "entry_bar_warnings", "no_entry_bar"]

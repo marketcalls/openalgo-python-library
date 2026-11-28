@@ -326,7 +326,7 @@ def _run(strategy: type[Strategy], client: Any, args: dict[str, Any]) -> Result:
     result = execute(strategy, prepared, args, record=record)
     announce_unplaced(result)
     announce_wait(result)
-    announce_no_entry_bar(prepared.warnings)
+    announce_no_entry_bar(result)
     return result
 
 
