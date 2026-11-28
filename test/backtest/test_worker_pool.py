@@ -5,7 +5,9 @@ NumPy's linear algebra library starts a thread per core when a process imports i
 pool of N workers would start N times the cores in threads, which on a loaded machine
 failed with "OpenBLAS error: Memory allocation still failed". Each worker is therefore
 started with OPENBLAS_NUM_THREADS, OMP_NUM_THREADS and MKL_NUM_THREADS at 1, unless the
-user set one, which the worker then gets as set; this process is not changed.
+user set any of them: the worker then starts with the user's environment unchanged, as
+the ruling keeps a user's own value (review round 1 of unit N5e, finding 3). This process
+is not changed.
 
 A worker answers `os.getenv(name)` with its own environment, the one it was started with.
 """
@@ -44,13 +46,16 @@ def test_a_worker_runs_its_numerical_library_single_threaded(unset_by_the_user):
 
 
 @pytest.mark.worker_pool
-def test_a_thread_count_the_user_set_reaches_the_worker_as_set(unset_by_the_user, monkeypatch):
-    monkeypatch.setenv("OMP_NUM_THREADS", "3")
+@pytest.mark.parametrize("name", THREAD_VARIABLES)
+def test_a_thread_count_the_user_set_reaches_the_worker_alone(unset_by_the_user, monkeypatch, name):
+    # OpenBLAS reads OPENBLAS_NUM_THREADS before OMP_NUM_THREADS: a 1 added beside the
+    # user's OMP_NUM_THREADS=3 would make the library run one thread, not three.
+    monkeypatch.setenv(name, "3")
 
     with worker_pool(1) as pool:
         seen = worker_sees(pool)
 
-    assert seen == {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "3", "MKL_NUM_THREADS": "1"}
+    assert seen == dict.fromkeys(THREAD_VARIABLES) | {name: "3"}
 
 
 @pytest.mark.worker_pool
