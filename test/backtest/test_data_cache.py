@@ -314,23 +314,100 @@ def _without(rows, *days):
     return [row for row in rows if ist_date_of(row["timestamp"]) not in days]
 
 
-def test_session_the_broker_answered_with_no_bars_is_not_asked_for_again(tmp_path):
-    # Wednesday 2024-01-10 is a session by the calendar, but the broker has no bars for it.
+# A trading day the broker answers with no bars (the lead's ruling N5e-2): the calendar's
+# holiday list says the exchange traded, so the bars are missing, not the session. The day
+# is not recorded as fetched, the load says so, and the next load asks for it again. A
+# session in a year without a holiday list may be a holiday the calendar does not know
+# (2018-12-25 before the built-in lists begin in 2019), so it is recorded as before.
+TEMPLATE_2024 = FakeCalendar(template_years=[2024])
+FEBRUARY = days_between(dt.date(2024, 2, 1), dt.date(2024, 2, 29))
+MARCH_29 = dt.date(2024, 3, 29)
+
+
+def test_a_trading_day_the_broker_answered_with_no_bars_is_asked_for_again(tmp_path):
+    # Wednesday 2024-01-10 is a trading day by the calendar, but the broker has no bars for it.
     client = _broker(_without(_rows(JAN_1, JAN_19), JAN_10))
     _load(client, tmp_path, first=JAN_8, last=JAN_19, source="api")
     client.calls.clear()
-    _load(client, tmp_path, first=JAN_1, last=JAN_19, source="api")
-    assert _windows(client, "api") == [("2024-01-01", "2024-01-05")]
+    _load(client, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    assert _windows(client, "api") == [("2024-01-10", "2024-01-10")]
 
 
-def test_month_the_broker_answered_with_no_bars_is_not_asked_for_again(tmp_path):
-    march_29 = dt.date(2024, 3, 29)
-    february = days_between(dt.date(2024, 2, 1), dt.date(2024, 2, 29))
-    client = _broker(_without(_rows(JAN_1, march_29), *february))
-    _load(client, tmp_path, last=march_29, source="api")
+def test_a_load_names_the_trading_day_the_broker_answered_with_no_bars(tmp_path):
+    client = _broker(_without(_rows(JAN_1, JAN_19), JAN_10))
+    result = _load(client, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    assert (
+        "NSE:X 5m: the broker returned no bars for 1 trading day, 2024-01-10; it is not "
+        "recorded in the cache and is asked for again on the next load"
+    ) in result.meta.warnings
+
+
+def test_a_month_of_trading_days_the_broker_answered_with_no_bars_is_asked_for_again(tmp_path):
+    client = _broker(_without(_rows(JAN_1, MARCH_29), *FEBRUARY))
+    first = _load(client, tmp_path, last=MARCH_29, source="api")
     client.calls.clear()
-    again = _load(client, tmp_path, last=march_29, source="api")
+    again = _load(client, tmp_path, last=MARCH_29, source="api")
+    assert (again.meta.cache, _windows(client, "api")) == ("top-up", [("2024-02-01", "2024-02-29")])
+    # The 21 weekdays of February 2024, each a trading day by the calendar.
+    assert (
+        "NSE:X 5m: the broker returned no bars for 21 trading days, 2024-02-01 to 2024-02-29; "
+        "they are not recorded in the cache and are asked for again on the next load"
+    ) in first.meta.warnings
+
+
+def test_trading_days_the_broker_answered_with_no_bars_are_named_as_runs_of_days(tmp_path):
+    # Friday 01-12 and Monday 01-15 follow each other as trading days.
+    missing = (JAN_10, dt.date(2024, 1, 12), dt.date(2024, 1, 15))
+    client = _broker(_without(_rows(JAN_1, JAN_19), *missing))
+    result = _load(client, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    assert (
+        "NSE:X 5m: the broker returned no bars for 3 trading days, 2024-01-10 and 2024-01-12 "
+        "to 2024-01-15; they are not recorded in the cache and are asked for again on the "
+        "next load"
+    ) in result.meta.warnings
+
+
+def test_trading_days_with_bars_once_asked_again_are_recorded(tmp_path):
+    # The broker had no bars for 01-10 at the first load and has them at the second.
+    rows = _rows(JAN_1, JAN_19)
+    first = _broker(_without(rows, JAN_10))
+    _load(first, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    filled = _broker(rows)
+    second = _load(filled, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    filled.calls.clear()
+    third = _load(filled, tmp_path, first=JAN_8, last=JAN_19, source="api")
+    assert len(second.bars) == 10 * BARS_PER_DAY
+    assert (third.meta.cache, _windows(filled, "api")) == ("hit", [])
+
+
+def test_session_without_a_holiday_list_answered_with_no_bars_is_not_asked_for_again(tmp_path):
+    client = _broker(_without(_rows(JAN_1, JAN_19), JAN_10))
+    loaded = {"calendar": TEMPLATE_2024, "source": "api", "cache_dir": tmp_path}
+    first = server_load(client, "5m", JAN_8, JAN_19, now_ns=LONG_AFTER, **loaded)
+    client.calls.clear()
+    server_load(client, "5m", JAN_1, JAN_19, now_ns=LONG_AFTER, **loaded)
+    assert _windows(client, "api") == [("2024-01-01", "2024-01-05")]
+    assert not any("trading day" in line for line in first.meta.warnings)
+
+
+def test_month_without_a_holiday_list_answered_with_no_bars_is_not_asked_for_again(tmp_path):
+    client = _broker(_without(_rows(JAN_1, MARCH_29), *FEBRUARY))
+    loaded = {"calendar": TEMPLATE_2024, "source": "api", "cache_dir": tmp_path}
+    server_load(client, "5m", JAN_1, MARCH_29, now_ns=LONG_AFTER, **loaded)
+    client.calls.clear()
+    again = server_load(client, "5m", JAN_1, MARCH_29, now_ns=LONG_AFTER, **loaded)
     assert (again.meta.cache, _windows(client, "api")) == ("hit", [])
+
+
+def test_a_holiday_by_the_calendar_is_never_asked_for(tmp_path):
+    with_holiday = FakeCalendar(holidays=[JAN_10])
+    client = _broker(_without(_rows(JAN_1, JAN_19), JAN_10))
+    loaded = {"calendar": with_holiday, "source": "api", "cache_dir": tmp_path}
+    first = server_load(client, "5m", JAN_8, JAN_19, now_ns=LONG_AFTER, **loaded)
+    client.calls.clear()
+    again = server_load(client, "5m", JAN_8, JAN_19, now_ns=LONG_AFTER, **loaded)
+    assert (again.meta.cache, _windows(client, "api")) == ("hit", [])
+    assert not any("trading day" in line for line in first.meta.warnings)
 
 
 def test_session_historify_answered_with_no_bars_is_asked_for_again(tmp_path):

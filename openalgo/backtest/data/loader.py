@@ -22,7 +22,7 @@ from .._layout import NANOS_PER_SECOND, parse_interval
 from .._messages import counted
 from .._protocols import SessionCalendar
 from ..errors import ConfigError, DataError, NoDataError, ServerError
-from ._empty_answers import empty_sessions_to_record
+from ._empty_answers import empty_sessions, missing_days_warning
 from ._finish import PERIOD_UNITS, BarsResult, LoadMetadata, LoadRequest, finish
 from ._sessions import NowLike, Sessions, ist_days, resolve_now, to_date
 from .cache import RawCache, SeriesKey, is_settled
@@ -386,10 +386,21 @@ def _through_cache(
             f"{counted(len(kept), 'session that is', 'sessions that are')} in the cache "
             f"({kept[0]} to {kept[-1]}); the cached rows were kept"
         )
-    empty = empty_sessions_to_record(source, meta.fetch.answered, unsettled, served | cached_days)
+    empty = empty_sessions(
+        source, meta.fetch.answered, unsettled, served | cached_days, sessions.has_holiday_list
+    )
+    missing = missing_days_warning(request.tag, empty.missing, wanted)
+    if missing is not None:
+        meta.warnings.append(missing)
     fetched_at_s = now_ns // NANOS_PER_SECOND
     store.write(
-        key, records, ranges, fetched_at_s, source=source, broker=meta.broker, empty_days=empty
+        key,
+        records,
+        ranges,
+        fetched_at_s,
+        source=source,
+        broker=meta.broker,
+        empty_days=empty.recorded,
     )
     return store.read(key, request.start, request.end).records
 

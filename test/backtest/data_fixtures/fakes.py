@@ -39,15 +39,18 @@ def days_between(first, last):
 class FakeCalendar:
     """A SessionCalendar: weekday sessions with fixed hours per exchange, optional
     holidays and specials. Every date is defined by the test, so its coverage is
-    "sourced"."""
+    "sourced", except in `template_years`, which have no holiday list ("template"): a
+    weekday there is a session by the weekday rule alone, as in a year before the
+    built-in holiday lists begin."""
 
-    def __init__(self, holidays=(), special=None):
+    def __init__(self, holidays=(), special=None, template_years=()):
         self.holidays = set(holidays)
         self.special = dict(special or {})
+        self.template_years = set(template_years)
         self.asked = []  # every (exchange, day) the code under test looked up
 
     def coverage(self, exchange, day):
-        return "sourced"
+        return "template" if day.year in self.template_years else "sourced"
 
     def session(self, exchange, day):
         self.asked.append((exchange, day))
