@@ -273,8 +273,7 @@ class OpenAlgoProvider:
         Raises ServerError when a request fails or is rate limited beyond the retries,
         and DataError for rows it cannot read.
         """
-        profile = DB_PROFILE if source == "db" else broker_profile(self.broker_name())
-        window_days = self._chunk_days or profile.window_days(series[2])
+        window_days = self.window_days(source, series[2])
 
         def completed_sessions(first: dt.date, last: dt.date) -> int:
             """Sessions from `first` to `last` that had closed at the load time."""
@@ -284,6 +283,14 @@ class OpenAlgoProvider:
         return self.fetcher.collect(
             series, ranges, source, window_days, self._spacing(source), completed_sessions
         )
+
+    def window_days(self, source: str, interval: str) -> int:
+        """The longest inclusive IST date range, in days, that one request asks `source`
+        ("db" or "api") for at `interval`: `chunk_days` when it was given, otherwise the
+        source's profile (`brokers`). Raises ServerError when the broker must be identified
+        and the server cannot be reached, and ConfigError for an unknown interval."""
+        profile = DB_PROFILE if source == "db" else broker_profile(self.broker_name())
+        return self._chunk_days or profile.window_days(interval)
 
     def shift_seconds(self, source: str, interval: str) -> int:
         """The declared shift of intraday stamps for a source, in seconds."""

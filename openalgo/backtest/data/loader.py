@@ -22,7 +22,7 @@ from .._layout import NANOS_PER_SECOND, parse_interval
 from .._messages import counted
 from .._protocols import SessionCalendar
 from ..errors import ConfigError, DataError, NoDataError, ServerError
-from ._empty_answers import empty_sessions, missing_days_warning
+from ._empty_answers import ranges_to_ask, record_empty_answers
 from ._finish import PERIOD_UNITS, BarsResult, LoadMetadata, LoadRequest, finish
 from ._sessions import NowLike, Sessions, ist_days, resolve_now, to_date
 from .cache import RawCache, SeriesKey, is_settled
@@ -363,7 +363,7 @@ def _through_cache(
         if refresh
         or not is_settled(day, cached.fetched_at.get(day), sessions.session(day)[1], source)
     ]
-    ranges = _runs(unsettled, wanted)
+    ranges = ranges_to_ask(_runs(unsettled, wanted), provider.window_days(source, request.base))
     if not ranges:
         return cached.records
     meta.cache = "refresh" if refresh else ("top-up" if len(cached.records) else "miss")
@@ -386,21 +386,10 @@ def _through_cache(
             f"{counted(len(kept), 'session that is', 'sessions that are')} in the cache "
             f"({kept[0]} to {kept[-1]}); the cached rows were kept"
         )
-    empty = empty_sessions(
-        source, meta.fetch.answered, unsettled, served | cached_days, sessions.has_holiday_list
-    )
-    missing = missing_days_warning(request.tag, empty.missing, wanted)
-    if missing is not None:
-        meta.warnings.append(missing)
+    empty = record_empty_answers(request, meta, unsettled, wanted, served | cached_days)
     fetched_at_s = now_ns // NANOS_PER_SECOND
     store.write(
-        key,
-        records,
-        ranges,
-        fetched_at_s,
-        source=source,
-        broker=meta.broker,
-        empty_days=empty.recorded,
+        key, records, ranges, fetched_at_s, source=source, broker=meta.broker, empty_days=empty
     )
     return store.read(key, request.start, request.end).records
 

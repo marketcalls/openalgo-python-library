@@ -9,6 +9,7 @@ Monday 2024-01-01; the fake calendar has weekday sessions.
 import datetime as dt
 import hashlib
 import json
+import math
 import struct
 
 import numpy as np
@@ -408,6 +409,65 @@ def test_a_holiday_by_the_calendar_is_never_asked_for(tmp_path):
     again = server_load(client, "5m", JAN_8, JAN_19, now_ns=LONG_AFTER, **loaded)
     assert (again.meta.cache, _windows(client, "api")) == ("hit", [])
     assert not any("trading day" in line for line in first.meta.warnings)
+
+
+#: The fake's broker, zerodha, is asked for at most 60 days of intraday bars at a time
+#: (`data.brokers`).
+BROKER_WINDOW_DAYS = 60
+JUNE_28 = dt.date(2024, 6, 28)
+#: Every third weekday from 2024-01-03 to 2024-06-28: 43 trading days, none next to another.
+SCATTERED = [day for day in days_between(JAN_1, JUNE_28) if day.weekday() < 5][2::3]
+
+
+def test_scattered_trading_days_without_bars_cost_at_most_the_windows_of_their_span(tmp_path):
+    # Review round 1 of unit N5e, finding 2: asked one request a day, an illiquid
+    # instrument's no-trade days would cost hundreds of requests on every later load.
+    client = _broker(_without(_rows(JAN_1, JUNE_28), *SCATTERED))
+    later = at_ist(dt.date(2024, 7, 15), 18)
+    _load(client, tmp_path, last=JUNE_28, source="api", now_ns=later)
+    client.calls.clear()
+    again = _load(client, tmp_path, last=JUNE_28, source="api", now_ns=later)
+    span_days = (SCATTERED[-1] - SCATTERED[0]).days + 1
+    windows = _windows(client, "api")
+    asked = [(dt.date.fromisoformat(first), dt.date.fromisoformat(last)) for first, last in windows]
+    assert len(asked) <= math.ceil(span_days / BROKER_WINDOW_DAYS)
+    assert all(any(first <= day <= last for first, last in asked) for day in SCATTERED)
+    assert any(
+        line.startswith("NSE:X 5m: the broker returned no bars for 43 trading days, 2024-01-03,")
+        for line in again.meta.warnings
+    )
+
+
+def test_a_lone_trading_day_without_bars_is_asked_for_alone_beside_new_days(tmp_path):
+    # One request for 01-10 and one for the week of 06-24 are fewer than the three
+    # windows from 01-10 to 06-28.
+    later = at_ist(dt.date(2024, 7, 15), 18)
+    client = _broker(_without(_rows(JAN_1, JUNE_28), JAN_10))
+    _load(client, tmp_path, last=dt.date(2024, 6, 21), source="api", now_ns=later)
+    client.calls.clear()
+    _load(client, tmp_path, last=JUNE_28, source="api", now_ns=later)
+    assert _windows(client, "api") == [("2024-06-24", "2024-06-28"), ("2024-01-10", "2024-01-10")]
+
+
+@pytest.mark.parametrize("clock", [(9, 16), (11, 0), (15, 0), (21, 29)])
+def test_todays_session_before_it_settles_is_not_named_without_bars(tmp_path, clock):
+    # Review round 1 of unit N5e, finding 4: the broker has no bars of 2024-01-10 yet
+    # because the day is not over (its close and the cache's six-hour settle margin).
+    client = _broker(_rows(JAN_1, dt.date(2024, 1, 9)))
+    now_ns = at_ist(JAN_10, *clock)
+    result = _load(client, tmp_path, first=JAN_8, last=JAN_10, source="api", now_ns=now_ns)
+    assert not any("trading day" in line for line in result.meta.warnings)
+
+
+def test_todays_session_without_bars_once_it_settles_is_named(tmp_path):
+    # The session closed at 15:30 and settles six hours later, at 21:30.
+    client = _broker(_rows(JAN_1, dt.date(2024, 1, 9)))
+    now_ns = at_ist(JAN_10, 21, 30)
+    result = _load(client, tmp_path, first=JAN_8, last=JAN_10, source="api", now_ns=now_ns)
+    assert (
+        "NSE:X 5m: the broker returned no bars for 1 trading day, 2024-01-10; it is not "
+        "recorded in the cache and is asked for again on the next load"
+    ) in result.meta.warnings
 
 
 def test_session_historify_answered_with_no_bars_is_asked_for_again(tmp_path):
