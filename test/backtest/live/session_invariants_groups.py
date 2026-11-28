@@ -13,7 +13,9 @@ a group of one: each holds for it as for a group.
   strays from the fills its own orders made. A GTT's child, which the fake places with no
   client, is another client's order until a member's fill ledger gives it (the session
   bound it), and the session's own from then on: a child that fired while no session ran
-  is in the books before any kernel holds it.
+  is in the books before any kernel holds it. A child the session never found, whose units
+  it gave a kernel under its own ID for it (`_venue_children.missed_child_id`), is the
+  fake's child of that GTT (`missed`): given, it is the member's too.
 - **I5, isolation.** No request of a member is caused by another member's news (the
   design's cause of each request, 18-multi-strategy 5.1), checked where a cause can pass
   from one member to another: (1) every order word a kernel takes is of an order its own
@@ -37,20 +39,31 @@ Quantities are signed units.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from session_trace import OrderChange, Run
 
 
-def sum_rule(changes: Iterable[OrderChange], mine: frozenset[str]) -> None:
-    """I4 (module docstring) over `changes` (in order), `mine` the session's clients."""
+def sum_rule(
+    changes: Iterable[OrderChange],
+    mine: frozenset[str],
+    missed: Mapping[str, str] | None = None,
+) -> None:
+    """I4 (module docstring) over `changes` (in order), `mine` the session's clients,
+    `missed` the fake's child order of each GTT by the session's ID for a child it never
+    found."""
     own: dict[str, OrderChange] = {}
     others: dict[str, OrderChange] = {}
+    stands_for = missed or {}
     for change in changes:
         (own if change.client in mine else others)[change.order_id] = change
         if change.members is None:
             continue
-        given = {order_id for member in change.members for order_id, _ in member.given}
+        given = {
+            stands_for.get(order_id, order_id)
+            for member in change.members
+            for order_id, _ in member.given
+        }
         children = [order for order in others.values() if order.order_id in given]
         held = sum(member.units for member in change.members)
         waiting = _not_given(change, [*own.values(), *children])

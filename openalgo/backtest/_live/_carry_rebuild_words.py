@@ -1,6 +1,7 @@
 """The words of a rebuild of a session that stopped without its day-close record
 (`_carry_rebuild`, `_carry_rebuild_gtts`; 20-positional-live 4.2 step 2), split from the
 GTTs' rebuild so each module keeps one job: a GTT in the banner's words (`gtt_name`), a
+stop GTT's cut under way carried on the terms before it (`cut_words`), a
 strategy's GTT order that may have opened a position after the stop, which the books judge
 as an opening order still working (`under_way_words`: its place under way; `unheard_words`:
 its child bound with no word of what it filled; the lead's ruling N5d-5 and the review of
@@ -52,6 +53,18 @@ def unheard_words(view: Mapping[str, Any], row: GttBinding, order_id: str) -> st
     return f"{gtt_name(view, row)}'s child order {order_id} ({shape})"
 
 
+def cut_words(view: Mapping[str, Any], row: GttBinding) -> str:
+    """A stop GTT `view` (journal GTT `row`) whose cut of its units was under way when the
+    session stopped, carried on the terms before it (`_carry_rebuild_gtts`), in the
+    banner's words."""
+    cut, units = round(float(view["pending"]["quantity_units"])), round(view["quantity_units"])
+    return (
+        f"{gtt_name(view, row)}: its cut to {cut} units, for an exit that waited for it, was "
+        f"under way when the session stopped: the exit never went, so it is carried for the "
+        f"leg's {units} units, and this start settles it by the GTT book"
+    )
+
+
 @dataclass
 class NamedWords:
     """An alerts sink that keeps each text as a word for the banner (`FillLedger`'s
@@ -64,4 +77,4 @@ class NamedWords:
         self.words.append(text)
 
 
-__all__ = ["NamedWords", "gtt_name", "under_way_words", "unheard_words"]
+__all__ = ["NamedWords", "cut_words", "gtt_name", "under_way_words", "unheard_words"]

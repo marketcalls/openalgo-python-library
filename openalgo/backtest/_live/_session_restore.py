@@ -37,7 +37,9 @@ restored engine holds other units than the start judged waits for a fresh read i
 `Reconciler.entry_fired_at_start`); a CNC or NRML leg's GTTs taken back by the journal
 (`_session_restore_gtts`, for a saved state of today: a carry's are taken back by
 `_carry_restore`, and a GTT its kernel places since, as a stop again, goes out once with
-the loop's commands); each leg with a position given its stop again (`protect`, R7:
+the loop's commands, and a start's read that shows a CNC or NRML leg holding exactly the
+session's units is the reference of its GTTs that have none, `_restart_held`); each leg
+with a position given its stop again (`protect`, R7:
 nothing when one works), or, for an MIS leg past its square-off, exited
 (`request_exit("square_off")`: a CNC or NRML leg is never squared off, it is carried at
 the close, 20-positional-live 7.3); the reconciler told what was adopted and which orders
@@ -66,6 +68,7 @@ from ._fill_ledger import VENUE_REJECT_CODE
 from ._plan_release import CANDLE_LAST_READ_S
 from ._reconcile_rules import Kind, LegBooks
 from ._restart_books import LegStart, Restart
+from ._restart_held import leg_held
 from ._session_day_end import MODE_BREACH, SESSION_END
 from ._session_records import restored
 from ._session_restore_gtts import restore_gtts
@@ -125,14 +128,19 @@ def restore(session: Any, restart: Restart, sleep: Sleep) -> None:
     for trader in session.traders:
         leg = restart.legs[trader.name]
         carried = None if carry is None else carry.of(trader.name)
+        held = leg_held(trader, leg, restart.read_ns)
+        if held is not None:
+            # Before the GTTs taken back are settled by it (`_restart_held`).
+            session.hand_over([held])
+        settles: list[Any] = []
         if leg.saved is not None:
             _catch_up_to(session, trader, int(leg.saved.live_state["slice"]), sleep)
             _restore(session, trader, leg.saved, restart)
         elif carried is not None:
-            restore_carried(session, trader, carried)
+            settles = restore_carried(session, trader, carried)
         elif carry is not None and trader.name in carry.expired:
             report_settled(session, carry.expired[trader.name])
-        _after(session, trader, leg, restart)
+        _after(session, trader, leg, settles)
     if adopted:
         # Every order taken back is polled once: the stream may have missed its words.
         session.hand_over([StreamGap(restart.read_ns)])
@@ -291,14 +299,18 @@ def _place(kernel_order: int, intent: OrderIntent) -> PlaceRequest:
     return PlaceRequest(0, kernel_order, intent, place_priority(intent))
 
 
-def _after(session: Any, trader: Trader, leg: LegStart, restart: Restart) -> None:
-    """The start's difference acted on, then the leg's stop or, for an MIS leg past its
-    square-off, its square-off (a CNC or NRML leg is carried, never squared off)."""
+def _after(session: Any, trader: Trader, leg: LegStart, settles: list[Any]) -> None:
+    """The start's difference acted on, then the settles of a carry's GTTs under way
+    (`settles`, which the exit guard holds now as it holds the kernel's commands), then the
+    leg's stop or, for an MIS leg past its square-off, its square-off (a CNC or NRML leg is
+    carried, never squared off)."""
     if leg.kind not in (Kind.AGREE, Kind.UNREADABLE):
         reconcile = session.reconcile
         reconcile.differs_at_start(trader, leg.kind, leg.journal_units, leg.books, leg.group)
     if leg.awaits_read:
         session.reconcile.entry_fired_at_start(trader)
+    if settles:
+        session.hand_over(settles)
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).

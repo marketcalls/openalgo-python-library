@@ -70,7 +70,8 @@ def gtt_parts(
         busy=lambda: path.silent_since_ns is not None,
     )
     follower.restore(
-        [*carried_references(journal, day), *saved_references(journal, day, path.own_fills)]
+        [*carried_references(journal, day), *saved_references(journal, day, path.own_fills)],
+        day,
     )
     news.unknown_order = follower.order_seen
     calls = GttCalls(client, path=path, guard=guard, budget=budget, sleep=sleep, now=now)

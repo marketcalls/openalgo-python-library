@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Set
 from typing import Any
 
+from fake_openalgo.log import GTT as GTT_FIRED
 from session_invariants_changes import STOP_TYPES, Instrument, SaleRoom
 from session_trace import (
     NO_ORPHAN,
@@ -47,6 +48,7 @@ from session_trace import (
 )
 
 from openalgo.backtest._live._types import AlertKind
+from openalgo.backtest._live._venue_children import missed_child_id
 
 
 def closing_now(run: Run) -> dict[str, Closing]:
@@ -68,6 +70,18 @@ def gtt_stops(fake: Any, mode: Any) -> dict[tuple[str, Instrument], int]:
             key = (gtt.strategy, (mode, gtt.symbol, gtt.exchange))
             held[key] = held.get(key, 0) + gtt.quantity
     return held
+
+
+def missed_children(fake: Any, mode: Any) -> dict[str, str]:
+    """The fake's child order of each GTT of its book of `mode` that fired, by the ID the
+    session gives a child it never found (`_venue_children.missed_child_id`), which the
+    sum rule takes for that child (`session_invariants_groups.sum_rule`): from the fake's
+    log of each fire, since a broker's book names no child."""
+    return {
+        missed_child_id(entry.what): str(entry.detail["child"])
+        for entry in fake.log.of(GTT_FIRED)
+        if entry.detail.get("mode") == mode.value and "child" in entry.detail
+    }
 
 
 def working_at_the_end(own: list[OrderChange]) -> list[OrderChange]:
@@ -307,4 +321,12 @@ def _bound_order_ids(run: Run) -> set[str]:
     return found
 
 
-__all__ = ["at_the_end", "books_agree", "closing_now", "no_orphan", "working_at_the_end"]
+__all__ = [
+    "at_the_end",
+    "books_agree",
+    "closing_now",
+    "gtt_stops",
+    "missed_children",
+    "no_orphan",
+    "working_at_the_end",
+]

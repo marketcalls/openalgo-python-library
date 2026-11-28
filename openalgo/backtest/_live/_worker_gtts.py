@@ -6,6 +6,8 @@ and N3b-5), split from `_worker_send` so each module keeps one job.
   reads every GTT leg's units with it and is posted as `GttBookSeen`.
 - `BindGttChild` binds a fired GTT's child in the journal and has the order path follow
   it (`_order_children`), its word that came before the binding handed over now.
+- `LegHeld` gives the follower a start's read of a leg that holds exactly the session's
+  units, the reference of each GTT of the leg with none (`GttFollower.held_at_start`).
 - `reference` gives the follower each GTT leg's units of a reconciliation read, the
   start's among them (made after the order path's restore), as `GttFollower.reference`
   asks: it takes a settled read and ignores one that is not.
@@ -22,7 +24,7 @@ from ..errors import LiveError
 from ._broker_units import broker_units
 from ._gtt_reads import LegKey
 from ._gtt_send import GttSender
-from ._gtt_types import BindGttChild, GttRequest, ReadGtts
+from ._gtt_types import BindGttChild, GttRequest, LegHeld, ReadGtts
 from ._order_children import child_intent
 from ._worker_news import NewsHandover
 from ._worker_stops import StopBook
@@ -31,7 +33,7 @@ from .journal import Journal
 from .orders import OrderPath
 
 #: The requests this module takes.
-GTT_REQUESTS = (GttRequest, ReadGtts, BindGttChild)
+GTT_REQUESTS = (GttRequest, ReadGtts, BindGttChild, LegHeld)
 
 
 class WorkerGtts:
@@ -56,7 +58,7 @@ class WorkerGtts:
         self._news, self._stops, self._post, self._now = news, stops, post, now
         self.legs = tuple(legs)
 
-    def execute(self, request: GttRequest | ReadGtts | BindGttChild) -> None:
+    def execute(self, request: GttRequest | ReadGtts | BindGttChild | LegHeld) -> None:
         """Execute one of the GTT requests (module docstring). Raises JournalError when the
         journal fails, and LiveError for a child whose GTT the journal does not hold."""
         if isinstance(request, GttRequest):
@@ -65,6 +67,8 @@ class WorkerGtts:
             self._post(self._gtts.follower.close_read(set(self.legs)))
         elif isinstance(request, ReadGtts):
             self._gtts.follower.read_now()
+        elif isinstance(request, LegHeld):
+            self._gtts.follower.held_at_start(request.leg, request.units, request.read_ns)
         else:
             self._bind_child(request)
 

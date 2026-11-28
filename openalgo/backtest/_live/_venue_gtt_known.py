@@ -13,7 +13,9 @@ N3b-2, N5a-1 and N5a-5).
   with, is applied to the GTT holding its journal GTT now (`local`).
 - **A place a restart settled** (`placed`): answered PLACED, it is applied as the kernel
   holds the GTT: none for one restored resting (a place carried under way), and
-  `apply_gtt_modified` for one restored with its modify pending (a replace's place).
+  `apply_gtt_modified` for one restored with its modify pending (a replace's place). A
+  modify answered MODIFIED (`modified`) the same way: none for one restored resting on the
+  modify's terms (a modify carried under way that the start settled).
 
 Quantities are whole units, prices rupees, times UTC nanoseconds. Used by the loop only.
 """
@@ -42,7 +44,9 @@ class KernelGtt:
     None for none: a finding other than RESTING that the kernel did not end it by leaves
     it not confirmed at the close, `_session_carry`), and why the close did not confirm
     it, once the kernel's session had closed and could hear of it no more (`unconfirmed`,
-    `_session_carry`; "" for none)."""
+    `_session_carry`; "" for none); and whether a restart settles a modify of it the crash
+    caught under way (`settling`, `_session_restore_gtts`, `_carry_restore`: not confirmed
+    until that modify is answered)."""
 
     purpose: Purpose
     asked: GttTerms
@@ -55,6 +59,7 @@ class KernelGtt:
     unsettled: bool = False
     finding: GttEvent | None = None
     unconfirmed: str = ""
+    settling: bool = False
 
 
 class GttTakeBack:
@@ -66,14 +71,21 @@ class GttTakeBack:
     _gtts: dict[int, KernelGtt]
 
     def take_back(
-        self, view: Mapping[str, Any], *, seq: int | None, trigger_id: str, unsettled: bool
+        self,
+        view: Mapping[str, Any],
+        *,
+        seq: int | None,
+        trigger_id: str,
+        unsettled: bool,
+        settling: bool = False,
     ) -> None:
         """Take back at a restart the kernel's GTT `view` (an `Engine.gtt` dict): the
         journal's GTT `seq` bound to the broker's `trigger_id`, or `unsettled` (module
-        docstring)."""
+        docstring); `settling` when a modify of it the crash caught under way is settled
+        now (`KernelGtt.settling`)."""
         purpose = Purpose.STOP if view["purpose"] == "stop" else Purpose.ENTRY
         known = KernelGtt(purpose, gtt_terms(view), seq=seq, trigger_id=trigger_id)
-        known.unsettled = unsettled
+        known.unsettled, known.settling = unsettled, settling
         self._gtts[int(view["gtt_id"])] = known
 
     def local(self, outcome: GttOutcome) -> GttOutcome:
@@ -92,6 +104,14 @@ class GttTakeBack:
             self._engine.apply_gtt_modified(gtt_id)
         elif state != "Active":
             self._engine.apply_gtt_placed(gtt_id)
+
+    def modified(self, gtt_id: int) -> None:
+        """Apply a MODIFIED answer to kernel GTT `gtt_id` as the kernel holds it (module
+        docstring): `apply_gtt_modified` while its modify waits, none for one restored
+        resting on the modify's terms (a modify carried from an earlier day under way,
+        which the start settled to the kernel's terms, `_carry_restore`)."""
+        if self._engine.gtt(gtt_id)["state"] != "Active":
+            self._engine.apply_gtt_modified(gtt_id)
 
 
 def gtt_terms(command: Mapping[str, Any]) -> GttTerms:

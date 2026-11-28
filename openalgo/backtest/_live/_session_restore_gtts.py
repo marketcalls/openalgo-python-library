@@ -20,6 +20,12 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
   back and modified now.
 - ModifyPending, bound with the modify's terms: modified before the crash; taken back
   and confirmed (`apply_gtt_modified`).
+- ModifyPending, the journal's modifying (the crash caught the modify under way: sent and
+  unanswered, or about to be sent, or answered and not yet noted): taken back, and its
+  modify handed to the order worker, which settles it by the GTT book before anything is
+  sent (`_gtt_send`, the review of unit N5d, round 3): resting on its terms, it is
+  confirmed; on the terms from before it, the modify is sent again; anything else is an
+  unanswered modify's (the replace of one that cannot be told, or the follower's).
 - CancelPending, bound with the resting terms: its cancel never reached the worker; taken
   back and cancelled now.
 - CancelPending, the journal's cancelled with the same terms: cancelled before the crash;
@@ -104,6 +110,7 @@ class Settle(enum.Enum):
     CANCEL = "cancel"
     CONFIRM_CANCEL = "confirm_cancel"
     SETTLE_PLACE = "settle_place"
+    SETTLE_MODIFY = "settle_modify"
     FIRED = "fired"
     UNSETTLED = "unsettled"
 
@@ -134,6 +141,9 @@ def settle(view: Mapping[str, Any], row: GttBinding | None) -> Settled:
         return Settled(Settle.CONFIRM_PLACE if state == "Requested" else Settle.TAKE_BACK)
     if bound and state == "ModifyPending" and same_terms(view, row):
         return Settled(Settle.MODIFY)
+    modifying = row is not None and row.state is GttState.MODIFYING and bool(row.trigger_id)
+    if state == "ModifyPending" and modifying:
+        return Settled(Settle.SETTLE_MODIFY)
     if bound and state == "ModifyPending" and same_terms(view["pending"], row):
         return Settled(Settle.CONFIRM_MODIFY)
     if bound and state == "CancelPending" and same_terms(view, row):
@@ -227,7 +237,8 @@ def _apply(
     seq = None if row is None else row.seq
     trigger_id = "" if row is None or row.trigger_id is None else row.trigger_id
     unsettled = decided.settle is Settle.UNSETTLED
-    gtts.take_back(view, seq=seq, trigger_id=trigger_id, unsettled=unsettled)
+    settling = decided.settle is Settle.SETTLE_MODIFY
+    gtts.take_back(view, seq=seq, trigger_id=trigger_id, unsettled=unsettled, settling=settling)
     if unsettled:
         kind = "stop GTT" if view["purpose"] == "stop" else "GTT order"
         name = f"{kind} {trigger_id}" if trigger_id else f"{kind} g{gtt_id}"
@@ -247,7 +258,7 @@ def _apply(
         call(trader.engine.apply_gtt_cancelled, gtt_id)
     elif decided.settle is Settle.CONFIRM_MODIFY:
         call(trader.engine.apply_gtt_modified, gtt_id)
-    elif decided.settle is Settle.MODIFY:
+    elif decided.settle in (Settle.MODIFY, Settle.SETTLE_MODIFY):
         return gtts.requests({**view["pending"], "command": "modify_gtt", "gtt_id": gtt_id})
     elif decided.settle is Settle.CANCEL:
         return gtts.requests({**view, "command": "cancel_gtt"})

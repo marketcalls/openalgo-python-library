@@ -387,9 +387,9 @@ def test_a_stop_gtt_place_its_copy_binds_after_the_books_agree_is_not_settled_tw
     # so the held place goes to the order worker, where it waits behind the copy; the copy
     # then binds the GTT. The held place finds it bound and settles nothing more: no second
     # place, and no lock or alert of a GTT whose fate is unknown (the review of unit N5d,
-    # round 2, finding 4). The stop was not confirmed within 10 s of the copy's hand-over,
-    # so the leg is exited once the GTT is answered, as for any stop (16-session-design
-    # 4.2): the bound GTT is cancelled first.
+    # round 2, finding 4). A settle of a place under way at the crash is no stop sent now,
+    # so the deadline of a stop never confirmed does not run for it (the review of unit
+    # N5d, round 3): the GTT it binds stays and protects the leg, which is not exited.
     world = world_of(make_fake_openalgo, monkeypatch, tmp_path, analyzer, history)
     world.trace.waive("books agree", "the position book lags the entry's fill")
     crashing(monkeypatch)
@@ -405,9 +405,12 @@ def test_a_stop_gtt_place_its_copy_binds_after_the_books_agree_is_not_settled_tw
     outcome = restart(world, CncKept, stop_ns=ist(14, 47))
 
     assert len(calls(world, "placegttorder")) == 1
-    assert gtts(world) == [("cancelled", 10, GTT_TRIGGER, "SELL")]
+    assert gtts(world) == [("active", 10, GTT_TRIGGER, "SELL")]
+    (position,) = outcome.open_positions
+    assert (position.units, position.stop_confirmed) == (10, True)
     assert "gtt_unresolved" not in {lock.reason for lock in outcome.locks}
     assert not [a for a in alerts(caplog, "error") if "not a place under way" in a]
+    assert not [a for a in alerts(caplog, "error") if "not confirmed working within" in a]
 
 
 @MODES

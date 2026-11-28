@@ -10,10 +10,10 @@ point, and the case fails listing them all.
 The full sweep (every scenario on both legs, in sandbox and broker modes, on both GTT book
 shapes, with all four continuations) takes well over the suite's few minutes, so it runs
 only with the environment variable `OPENALGO_CRASH_SWEEP=full`; by default a representative
-subset runs (`DEFAULT`): the CNC leg's entry, its fired stop GTT and its GTT entry, and the
-NRML leg's target exit, continued without a sale by hand, and the NRML leg's trailed stop
-continued with one, each in one of the modes and book shapes in turn, with every crash
-point of each.
+subset runs (`DEFAULT`): the CNC leg's entry, its fired stop GTT, its GTT entry and its
+partial exit, and the NRML leg's target exit, continued without a sale by hand, and the
+NRML leg's trailed stop continued with one, each in one of the modes and book shapes in
+turn, with every crash point of each.
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ DEFAULT = (
     ("gtt_entry", "Cnc", False),
     ("target", "Nrml", False),
     ("trail", "Nrml", True),
+    ("partial", "Cnc", False),
 )
 
 Case = tuple[str, str, bool, bool, bool]

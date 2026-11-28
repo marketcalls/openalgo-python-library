@@ -9,7 +9,13 @@ own fills on the leg had settled then. A settled one of today is a reference of 
 the follower (`saved_references`) when the restarted order path, which has taken back the
 day's own orders, finds no own fill on the leg heard since that read and none working
 (`_own_fills.OwnFills.settled` at the read's time): its own units then are the order path's
-count now. A GTT of the strategy on the leg that the journal shows resting at the read's
+count now. A GTT's child the journal bound on the leg after the read and before the save
+moved the leg too, its fill held by the save, while the restarted order path does not
+follow that child again (it follows one bound after the save, which the restart hands the
+loop as the GTT's finding): such a read is no reference, as its own units would leave the
+child's out (the review of unit N5d, round 3: a stop GTT placed for a GTT entry's fill
+was judged against a read made before the entry fired). A GTT of the strategy on the leg
+that the journal shows resting at the read's
 time (its state history, not its current row: ACTIVE at or before the read) counts as
 confirmed by it, so the reference is the GTT's; one recorded after the read was placed
 after it, and takes it too (`_gtt_follow_intake.FollowerIntake.restore`). A GTT with no
@@ -39,10 +45,14 @@ def saved_references(journal: Journal, day: dt.date, own: OwnFills) -> list[Carr
     gtts = journal.open_gtts()
     found = []
     for name, state in states.items():
+        saved = journal.rms_saved(name, day=day)
+        saved_ns = 0 if saved is None else saved.saved_ns
         for reference in _settled(state):
             leg = (str(reference["symbol"]), str(reference["exchange"]), str(reference["product"]))
             read_ns = int(reference["read_ns"])
             if not own.settled(leg, read_ns):
+                continue
+            if _child_between(journal, name, day, leg, (read_ns, saved_ns)):
                 continue
             mine = own.units(leg)
             for gtt in gtts:
@@ -52,6 +62,22 @@ def saved_references(journal: Journal, day: dt.date, own: OwnFills) -> list[Carr
                 units = int(reference["units"])
                 found.append(CarriedReference(gtt.seq, leg, units, read_ns, confirmed, mine))
     return found
+
+
+def _child_between(
+    journal: Journal, name: str, day: dt.date, leg: tuple[str, str, str], span: tuple[int, int]
+) -> bool:
+    """Whether the journal bound a child of a GTT of strategy `name` on `leg` on trading
+    `day` within `span` (after its first instant, at or before its second, UTC ns): after
+    a read and before the save that holds it (module docstring)."""
+    after_ns, until_ns = span
+    for gtt in journal.day_gtts(name, day=day):
+        if (gtt.symbol, gtt.exchange, gtt.product) != leg:
+            continue
+        child = journal.gtt_child(gtt.seq)
+        if child is not None and after_ns < child.bound_ns <= until_ns:
+            return True
+    return False
 
 
 def _settled(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:

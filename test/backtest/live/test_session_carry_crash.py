@@ -58,9 +58,11 @@ def _logs(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
 
-def continued_line(name, day, held_words):
-    """The banner's line of a leg continued from a record of `day`."""
-    return f"{name}: continued from its day-close record of {day}: {held_words}"
+def continued_line(name, day, held_words, *, rebuilt=False):
+    """The banner's line of a leg continued from a record of `day`: one a close wrote, or
+    (`rebuilt`) one rebuilt after the session stopped without it, named by its session."""
+    source = "its session" if rebuilt else "its day-close record"
+    return f"{name}: continued from {source} of {day}: {held_words}"
 
 
 def stop_gtt_words(trigger_id):
@@ -207,7 +209,8 @@ def test_a_crash_on_a_day_that_continued_a_record_is_continued_again_the_next_da
 
     assert outcome.stopped_by == "ctrl_c"
     assert rebuilt_line("CncKept", DAY2, "14:45:01", "14:45:01", 0) in world.lines
-    assert continued_line("CncKept", DAY2, stop_gtt_words(trigger_id)) in world.lines
+    assert continued_line("CncKept", DAY2, stop_gtt_words(trigger_id), rebuilt=True) in world.lines
+    assert not [line for line in world.lines if f"day-close record of {DAY2}" in line]
     # One stop GTT all along, placed on Monday: nothing placed again on Tuesday or Wednesday.
     assert len(calls(world, "placegttorder")) == 1
     assert gtts(world) == [("active", 10, 497.0, "SELL")]
@@ -245,7 +248,7 @@ def test_a_kept_ctrl_c_then_a_restart_that_crashed_the_same_day_is_continued_the
 
     assert outcome.stopped_by == "ctrl_c"
     assert rebuilt_line("CncKept", DAY1, "14:49:01", "14:49:01", 0) in world.lines
-    assert continued_line("CncKept", DAY1, stop_gtt_words(trigger_id)) in world.lines
+    assert continued_line("CncKept", DAY1, stop_gtt_words(trigger_id), rebuilt=True) in world.lines
     assert len(calls(world, "placegttorder")) == 1
     assert gtts(world) == [("active", 10, 497.0, "SELL")]
     assert not alerts(caplog, "error")

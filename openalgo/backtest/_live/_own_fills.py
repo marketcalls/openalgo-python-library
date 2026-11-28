@@ -92,6 +92,21 @@ class OwnFills:
         at_ns = now if read_ns is None else min(read_ns, now)
         return newest is None or at_ns - newest >= round(POSITION_BOOK_LAG_S * NANOS_PER_SECOND)
 
+    def quiet_since(self, leg: LegKey, read_ns: int) -> bool:
+        """Whether the session's own fills on `leg` are what they were at `read_ns` (UTC ns):
+        no order of its own on the leg is without its terminal word (a terminal word is
+        never replaced, so none can fill more), and none was heard to fill after that read.
+        Then `units` counts now what they had filled when it was made, whatever the
+        position book's lag (`settled`'s other half), for a read whose units the caller
+        found to be the session's own exactly (`_restart_held`). Raises JournalError when
+        the unbound intents cannot be read."""
+        if any(_on(intent, leg) for intent in self._journal.unbound()):
+            return False
+        if any(word is None or not word.status.terminal for _, word in self._of(leg)):
+            return False
+        newest = self.newest_fill_ns(leg)
+        return newest is None or newest <= read_ns
+
     def newest_fill_ns(self, leg: LegKey) -> int | None:
         """When the order path heard the newest word with fills of an order on `leg` (UTC
         ns), or None when no own order has filled on it."""

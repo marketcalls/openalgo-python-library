@@ -13,10 +13,10 @@ cancel of it is unsettled (`hold`), and a request put back (`put_back`) waits un
 
 The worker's own requests (`ReleaseFill`, `ReleaseCancel`, `ReadBooks`, `ReadPositions`,
 `Probe`, `StreamGap`, and a restart's `Settle` and the reconciler's `CancelOrphan`, and the
-GTT follower's `ReadGtts` and `BindGttChild`) belong to no order: each is its own FIFO. The
-requests of one kernel GTT (`_gtt_types.GttRequest`: place, modify, cancel; 20-positional-
-live 3.1) share a FIFO of their own, held while one waits for its confirmation, and each
-is an order call. An entry or add whose
+GTT follower's `ReadGtts`, `BindGttChild` and `LegHeld`) belong to no order: each is its
+own FIFO. The requests of one kernel GTT (`_gtt_types.GttRequest`: place, modify, cancel;
+20-positional-live 3.1) share a FIFO of their own, held while one waits for its
+confirmation, and each is an order call. An entry or add whose
 decision is older than `ENTRY_STALE_AFTER_S` when it is taken is not sent (`is_stale`,
 open decision 7). Times are UTC nanoseconds. Used by the worker's thread only; the
 requests any thread hands the worker wait in `_worker_incoming.Incoming` until the worker
@@ -36,7 +36,7 @@ import itertools
 from dataclasses import dataclass
 
 from .._layout import NANOS_PER_SECOND
-from ._gtt_types import BindGttChild, GttKey, GttRequest, ReadGtts, gtt_key
+from ._gtt_types import BindGttChild, GttKey, GttRequest, LegHeld, ReadGtts, gtt_key
 from ._order_state import ENTRY_PURPOSES
 from ._venue_requests import CancelRequest, ModifyRequest, OrderRequest, PlaceRequest, Priority
 from .inbox import NotSentReason
@@ -162,6 +162,7 @@ WorkerRequest = (
     | WithdrawPlace
     | ReadGtts
     | BindGttChild
+    | LegHeld
 )
 #: Everything the worker takes.
 Request = OrderRequest | GttRequest | WorkerRequest

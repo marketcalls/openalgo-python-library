@@ -60,6 +60,7 @@ from ._stops_cover import CLOSE_REJECTED, REFUSED_FOR_MARGIN
 from ._stops_gtt import (
     CHECK_THEN_PLACE,
     gtt_cancelling,
+    gtt_gone,
     gtt_trigger_id,
     gtt_unconfirmed,
     gtt_unsettled,
@@ -361,9 +362,10 @@ def _being_cancelled(stops: Any, trader: Trader, watched: Watched) -> bool:
 def _covering(stops: Any, trader: Trader) -> int:
     """The units the leg's confirmed stop covers at the broker for a note: none while it
     is being cancelled (`_being_cancelled`); a stop GTT leg's, its stop GTTs', none
-    while one is a GTT a restart could not tell where it stands (`_stops_gtt`)."""
+    while one is a GTT a restart could not tell where it stands, or one the follower last
+    found gone (`_stops_gtt`)."""
     if stop_gtt(trader):
-        unsure = gtt_cancelling(trader) or gtt_unsettled(trader)
+        unsure = gtt_cancelling(trader) or gtt_unsettled(trader) or gtt_gone(trader)
         return 0 if unsure else int(stops.covered(trader))
     watched = _stop(stops, trader)
     if watched is None or _being_cancelled(stops, trader, watched):

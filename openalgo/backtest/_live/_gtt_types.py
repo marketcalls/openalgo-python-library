@@ -222,6 +222,20 @@ class ReadGtts:
 
 
 @dataclass(frozen=True)
+class LegHeld:
+    """The start's read of the books, begun at `read_ns` (UTC ns), showed `leg` (symbol,
+    exchange, product) holding exactly `units`, the units the session holds on it: no GTT
+    of it had moved them (`_restart_held`). The GTT follower takes it as the reference of
+    each GTT of the leg the journal holds open with none (`GttFollower.held_at_start`)."""
+
+    leg: tuple[str, str, str]
+    units: int
+    read_ns: int
+
+    priority = Priority.PROTECT
+
+
+@dataclass(frozen=True)
 class GttBookSeen:
     """The close's read of the GTT book (`ReadGtts` with `at_close`; 20-positional-live 2,
     "Day 1, the close"), as the loop takes it: when it began (UTC ns), each resting GTT's
@@ -299,6 +313,7 @@ __all__ = [
     "GttNews",
     "GttOutcome",
     "GttRequest",
+    "LegHeld",
     "ReadGtts",
     "gtt_key",
 ]

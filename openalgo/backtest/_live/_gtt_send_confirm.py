@@ -63,7 +63,7 @@ class Confirmations:
     """The confirmations (module docstring), mixed into `_gtt_send.GttSender`, which holds
     the reader, the follower, the journal, the worker's queue, the clock, the calls
     waiting (`_pending`, by journal GTT), and the calls `_place`, `_send_cancel`,
-    `_answer` and `_bound`."""
+    `_send_modify`, `_answer` and `_bound`."""
 
     _reader: GttReader
     _follower: GttFollower
@@ -76,6 +76,9 @@ class Confirmations:
         raise NotImplementedError
 
     def _send_cancel(self, stage: Stage, request: GttRequest, gtt: GttBinding) -> None:
+        raise NotImplementedError
+
+    def _send_modify(self, request: GttRequest, gtt: GttBinding) -> None:
         raise NotImplementedError
 
     def _answer(
@@ -136,6 +139,11 @@ class Confirmations:
             self._journal.bind_gtt(pending.seq, verdict.trigger_id)
             pending.trigger_id, pending.misses = verdict.trigger_id, 0
             self._act(pending, self._judge(pending, read), read)
+        elif step is Step.MODIFY_AGAIN:
+            self._drop(pending)
+            gtt = self._journal.gtt(pending.seq)
+            if gtt is not None:
+                self._send_modify(pending.request, gtt)
         elif step is Step.PLACE_AGAIN and not pending.request.place_again:
             self._not_again(pending)
         elif step is Step.PLACE_AGAIN:

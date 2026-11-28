@@ -19,7 +19,8 @@ the style of the venue map's orders (`venue_map`).
   cancelled: nothing rests) `apply_gtt_modify_refused`, then `apply_gtt_cancelled`, after
   which the kernel places the leg's stop again (a second refusal exits it); MODIFIED,
   MODIFY_REFUSED, CANCELLED and CANCEL_REFUSED their calls; UNRESOLVED none: the session
-  locks the strategy's entries and alerts (`_session_gtts`), never an exit.
+  locks the strategy's entries and alerts (`_session_gtts`), never an exit (a carried
+  place under way the settle could not tell is then unsettled: `_carried_place`).
 - **Findings to kernel calls.** TRIGGERED and CHILD_MISSED `apply_gtt_triggered`, whose
   child order the session binds (`_session_gtts`); EXPIRED and REJECTED
   `apply_gtt_ended`; ENDED_OUTSIDE `apply_gtt_cancelled` as not asked for, after which
@@ -150,13 +151,19 @@ class GttMap(GttTakeBack):
     def handed(self, request: GttRequest) -> None:
         """`request` was handed to the order worker: a cancel's GTT may be cancelled at the
         broker from now (`KernelGtt.cancel_sent`), and a place waits for its answer from
-        now (`KernelGtt.placing_ns`; one the exit guard holds has not been handed over)."""
+        now (`KernelGtt.placing_ns`; one the exit guard holds has not been handed over). A
+        restart's settle of a place under way at the crash (`seq` given) is not a place
+        sent now: the worker settles it by the GTT book before anything is sent for the
+        leg (20-positional-live 3.1 "Unanswered calls"), which may take until the window
+        in which OpenAlgo could still be working on the place sent before the crash has
+        passed, so the deadline of a stop never confirmed (`_stops_deadline`) does not run
+        for it: its exit would cancel the very stop the settle confirms."""
         known = self._gtts.get(request.gtt_id)
         if known is None:
             return
         if request.action is GttAction.CANCEL:
             known.cancel_sent = True
-        elif request.action is GttAction.PLACE:
+        elif request.action is GttAction.PLACE and request.seq is None:
             known.placing_ns = self._now()
 
     def gtt_found(self, outcome: GttOutcome) -> KernelGtt | None:
@@ -254,15 +261,20 @@ class GttMap(GttTakeBack):
         if known is None:
             raise LiveError(f"GTT answer of g{request.gtt_id}, which {self._strategy} never placed")
         kind, gtt_id = answer.kind, request.gtt_id
+        known.settling = False
         if request.action is GttAction.CANCEL:
             known.cancel_sent = False
         if kind is GttAnswerKind.UNRESOLVED:
             known.placing_ns = None
+            # A place carried from an earlier day under way rests in the kernel (its
+            # restore rests every GTT): one the settle could not tell is unsettled, so no
+            # line or record calls it confirmed and nothing more is sent about it.
+            known.unsettled = known.unsettled or _carried_place(self._engine, request)
             return GttHandled(GttApplied.UNRESOLVED)
         if kind in (GttAnswerKind.PLACED, GttAnswerKind.MODIFIED):
             known.seq, known.trigger_id, known.placing_ns = answer.seq, answer.trigger_id, None
             placed = kind is GttAnswerKind.PLACED
-            call = self.placed if placed else self._engine.apply_gtt_modified
+            call = self.placed if placed else self.modified
             applied = GttApplied.PLACED if placed else GttApplied.MODIFIED
             return GttHandled(applied, self._released(known), refused=self._call(call, gtt_id))
         if kind is GttAnswerKind.REFUSED:
@@ -347,6 +359,16 @@ class GttMap(GttTakeBack):
         except VenueRefusalError as error:
             return _words(gtt_id, error)
         return ""
+
+
+def _carried_place(engine: Any, request: GttRequest) -> bool:
+    """Whether `request` settles a place under way (`seq` given) of a GTT the kernel holds
+    resting: one carried from an earlier day, which the restore rests whatever its place's
+    answer (`_carry_restore.settle_place`)."""
+    if request.action is not GttAction.PLACE or request.seq is None:
+        return False
+    view = engine.gtt(request.gtt_id)
+    return view is not None and view["state"] == "Active"
 
 
 def _words(gtt_id: int, error: VenueRefusalError) -> str:

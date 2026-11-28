@@ -41,12 +41,17 @@ units than the account holds on the leg's side; never an exit the books do not e
 (each fill the engine took is a broker order's, by units, or a fired GTT's missed child,
 flagged price_unverified; no fill adopted from another order's trade, since no other
 order trades); entries locked exactly with an alert (a reconciliation or GTT lock comes
-with an ERROR or RECONCILE_MISMATCH alert naming the strategy, with no such lock the
-engine's units equal the broker's, and with nothing done outside the session no
-reconciliation lock stands while they are equal, nor a lock of a GTT whose fate is unknown
-while every GTT of the strategy rests followed); and every order working and GTT resting at
-the broker is followed by the session (the journal's open orders and GTTs) or named in its
-lines. A start refused is a finding too, unless the scenario's crash point makes the
+with an ERROR or RECONCILE_MISMATCH alert naming the strategy, the engine's units equal the
+broker's, but after a sale by hand under such a lock, or under a reconciliation lock for
+an exit order that worked at the crash, continued on a later day (`EXIT_UNHEARD`), and
+with nothing done outside the
+session no reconciliation lock stands while they are equal, nor a lock of a GTT whose fate
+is unknown while every GTT of the strategy rests followed); every order working and GTT
+resting at the broker is followed by the session (the journal's open orders and GTTs) or
+named in its lines; and the leg is protected at the end (`crash_sweep_protect`: one stop at
+the broker for the units held, and no stop called confirmed that the broker does not hold;
+the session invariant "protected" is waived for the crashed run only, whose windows end
+with the process). A start refused is a finding too, unless the scenario's crash point makes the
 refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and
 `FLAT_REFUSAL` when its words name each order of the strategy still working at the
 broker, which a refused start leaves there). The session invariants of 16-session-design
@@ -71,6 +76,7 @@ from typing import Any
 
 import pytest
 from carry_samples import DAY1, DAY2, FUTURE, FUTURE_LOT, journal_of, list_future, on, to_day
+from crash_sweep_protect import no_stop_falsely_confirmed, one_stop_for_the_units
 from daily_samples import daily_world
 from fake_openalgo import rest as rest_module
 from positional_samples import gtt_world
@@ -80,6 +86,7 @@ from session_samples import NS, StopFlag
 
 import openalgo.backtest as bt
 from openalgo.backtest._live._journal_gtt_rows import GttState
+from openalgo.backtest._live._order_state import ENTRY_PURPOSES
 from openalgo.backtest._live._types import Mode
 from openalgo.backtest._live._venue_children import missed_child_id
 from openalgo.backtest._live.journal import Journal
@@ -136,6 +143,11 @@ FLAT_REFUSAL = "OpenAlgo's books show none and no trade explains it"
 #: crash lost) the order book cannot tell apart from the sale by hand, which has its very
 #: shape (16-session-design 5.5): kept after a sale by hand too.
 AMBIGUOUS_REFUSAL = "cannot be told apart in the order book from"
+#: The ruling (the review of unit N5d, round 3) that excuses the engine's units differing
+#: from the broker's after a continuation: an exit order that worked at a crash before the
+#: day-close record, continued on a later day, whose fill cannot be told then
+#: (`_exit_unheard`). A same-day restart reads its fill in the order and trade books.
+EXIT_UNHEARD = "an exit that worked at the crash, continued on a later day"
 #: The banner's words of a strategy whose earlier day's session, which stopped without its
 #: day-close record, the books show settled by hand: it starts flat
 #: (`_carry_unrecorded.Unrecorded.settled`).
@@ -371,6 +383,8 @@ class Sweep:
     gtt_calls: GttCalls
     earlier_fills: dict[str, int] = dataclasses.field(default_factory=dict)
     sold_by_hand: bool = False
+    continued_ns: int = 0
+    lines_from: int = 0
 
 
 def build(
@@ -401,7 +415,6 @@ def build(
     base_day = DAY1
     if not history:
         world.fake.sandbox_gtt_book_active_only()
-    world.trace.waive("protected", "the process ends at a crash point: its windows end with it")
     world.trace.waive("books agree", "the process ends at a crash point before the books agree")
     world.future = None
     if leg is NRML:
@@ -548,10 +561,16 @@ def sell_by_hand(sweep: Sweep) -> None:
         )
 
 
-def continue_next_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
+def continue_next_day(
+    sweep: Sweep,
+    *,
+    sold_by_hand: bool = False,
+    before_start: Callable[[Sweep], None] | None = None,
+) -> Any:
     """The market runs to the day's end with no session, then the next trading day's
-    session, the leg `sold_by_hand` at its start when asked (module docstring). Returns its
-    outcome, or the error that refused it."""
+    session, the leg `sold_by_hand` at its start when asked (module docstring), and
+    `before_start` run first when given (what a test does at the broker before it). Returns
+    its outcome, or the error that refused it."""
     world, leg = sweep.world, sweep.leg
     sweep.points.active = False
     world.script.sleep((on(DAY1, 15, 32) - world.fake.clock.now()) / NS)
@@ -568,6 +587,8 @@ def continue_next_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
     world.future = FUTURE if leg is NRML else None
     world.day = DAY1
     to_day(world, DAY2)
+    if before_start is not None:
+        before_start(sweep)
     if sold_by_hand:
         sell_by_hand(sweep)
     world.stop, world.feed = StopFlag(), None
@@ -576,8 +597,10 @@ def continue_next_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
 
 
 def _run(sweep: Sweep) -> Any:
+    world = sweep.world
+    sweep.continued_ns, sweep.lines_from = world.fake.clock.now(), len(world.lines)
     try:
-        return sweep.world.run(sweep.strategy, **dict(sweep.scenario.options))
+        return world.run(sweep.strategy, **dict(sweep.scenario.options))
     except (LiveError, PreflightError) as error:
         return error
 
@@ -610,6 +633,9 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     broken += _exits_explained(sweep, outcome)
     broken += _locks_and_units(sweep, outcome, alerted)
     broken += _followed(sweep)
+    broken += one_stop_for_the_units(sweep, _held(sweep.world.fake._venue, sweep.leg))
+    lines = sweep.world.lines[sweep.lines_from :]
+    broken += no_stop_falsely_confirmed(sweep, outcome, lines)
     try:
         sweep.world.trace.check_now(assert_session_invariants)
     except InvariantBroken as error:
@@ -732,15 +758,18 @@ def _exits_explained(sweep: Sweep, outcome: Any) -> list[str]:
 
 def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     """A lock that says the session could not tell comes with an alert naming the
-    strategy; with none, the engine's units are the broker's."""
+    strategy; the engine's units are the broker's, but after a sale by hand, which the
+    session never exits around (a mismatch locks entries and exits nothing,
+    20-positional-live 7.3), where they may differ under such a lock alone."""
     name = sweep.strategy.__name__
     locked = {lock.reason for lock in outcome.locks if lock.strategy == name} & CANNOT_TELL
     engine = sum(round(p.units) for p in outcome.open_positions if p.strategy == name)
     broker = _held(sweep.world.fake._venue, sweep.leg)
     if locked and not any(name in text for text in alerted):
         return [f"entries locked ({sorted(locked)}) with no alert naming {name}"]
-    if not locked and engine != broker:
-        return [f"the engine holds {engine} units, the broker {broker}, and nothing is locked"]
+    excused = sweep.sold_by_hand or (RECONCILIATION in locked and _exit_unheard(sweep))
+    if engine != broker and (not locked or not excused):
+        return [f"the engine holds {engine} units, the broker {broker} ({sorted(locked)})"]
     if RECONCILIATION in locked and engine == broker and not sweep.sold_by_hand:
         # Nothing was done outside the session: a mismatch lock with the books agreeing
         # with the engine is a lock taken when everything could be told.
@@ -750,6 +779,24 @@ def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str
         # one the session follows resting at the broker (the review of unit N5d, round 2).
         return [f"entries locked as {GTT_UNRESOLVED} while every GTT of {name} rests followed"]
     return []
+
+
+def _exit_unheard(sweep: Sweep) -> bool:
+    """Whether the next day's start continues an exit order of the strategy that worked at
+    the crash with no final word in the journal (`EXIT_UNHEARD`): what it filled after the
+    crash cannot be told on a later day, whose trade book holds no trade of it
+    (20-positional-live 4.3), so a fall of the leg by it is a reconciliation mismatch
+    (7.3): entries locked with an alert, nothing exited, and the engine's units differ
+    from the broker's by the ruling."""
+    if _day_of(sweep.world) == DAY1:
+        return False
+    name = sweep.strategy.__name__
+    with journal_of(sweep.world) as journal:
+        intents = [order.intent for order in journal.bound_orders(day=DAY1) if not order.terminal]
+        intents += journal.unbound(day=DAY1)
+    return any(
+        intent.strategy == name and intent.purpose not in ENTRY_PURPOSES for intent in intents
+    )
 
 
 def _unresolved(sweep: Sweep) -> list[str]:

@@ -68,7 +68,8 @@ leg's stop GTT as the stops supervisor sees it), `_reconcile_guard_gtt` (the exi
 rules for a leg's GTT calls) and `_session_restore_gtts` (the GTTs a same-day restart
 takes back; a leg a GTT that fired while no session ran explains is judged by
 `_restart_fired`, and the follower takes the day's saves' references from
-`_restart_references`); the end of the day is
+`_restart_references`, and a start's read that shows a leg holding exactly the session's
+units from `_restart_held`); the end of the day is
 `_session_day_end`, the legs carried past the close and their day-close records
 `_session_carry`, and the worker's GTT requests `_worker_gtts`. What a start continues
 from earlier days (20-positional-live 4; unit N5a) is read by `_carry_open` (with
@@ -87,7 +88,8 @@ settles on the session's day `_session_expiry`'s, and a daily or longer strategy
 and pre-open decision (20-positional-live 8) `_plan_daily`'s and `_session_pre_open`'s,
 the bar due at a start `_pre_open_due`'s. A stock future or option, which `bt.live` does
 not trade yet, is refused in `_plan_stock`'s words; `positional_stops` as a dict is read by
-`_plan_stops`. The alert of a session whose mode
+`_plan_stops`, and the session's own `bt.live` arguments are checked by
+`_plan_arg_checks`. The alert of a session whose mode
 guard locked is `_session_breach`'s. OpenAlgo's product
 names are `.._products`'.
 

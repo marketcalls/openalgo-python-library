@@ -30,7 +30,7 @@ a request"), split from `worker` so each module keeps one job.
 - A restart's `Settle` makes a restored order's modify or cancel unsettled, so a read
   settles it as an unanswered one (3.6); `CancelOrphan` cancels an order of the journal
   the engine does not hold (5.3), with an ERROR alert when it cannot be cancelled.
-- A `GttRequest`, `ReadGtts` and `BindGttChild` go to the worker's GTT part
+- A `GttRequest`, `ReadGtts`, `BindGttChild` and `LegHeld` go to the worker's GTT part
   (`_worker_gtts`; 20-positional-live 3).
 
 Times are UTC nanoseconds. Used by the worker's thread only.

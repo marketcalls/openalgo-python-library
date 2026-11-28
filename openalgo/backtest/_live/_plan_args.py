@@ -31,7 +31,8 @@ and 3.1 step 1; decisions 3 and 9 of its section 10.0; unit 7). Part of `plan`.
   it, one value or a dict by class name (one that need not name an MIS strategy,
   `_plan_stops`), with each strategy's risk settings, checked as `bt.backtest` checks it.
 
-Every other value is checked where `bt.backtest` checks it, when the plan resolves each
+The session's own arguments are checked by `_plan_arg_checks`. Every other value is
+checked where `bt.backtest` checks it, when the plan resolves each
 strategy's settings (`_plan_strategies`), so a live session and a backtest refuse the
 same values with the same words. Amounts are rupees.
 """
@@ -47,7 +48,6 @@ from typing import Any
 
 from .._messages import not_supported
 from .._products import MIS
-from .._risk_settings import rupees_amount
 from .._strategy_args import (
     MANDATORY,
     account_trade_cap,
@@ -61,16 +61,11 @@ from .._strategy_args import (
 from ..errors import ConfigError
 from ..strategy import Strategy
 from ._order_rate import DEFAULT_ORDERS_PER_SECOND
+from ._plan_arg_checks import ON_STOP, account_target, orders_per_second, session_options
 from ._plan_stops import mis_left_out
 from ._preflight_plan import positive_amount
 from .data_worker import HISTORY_SOURCE
 from .series import DEFAULT_BASE
-
-#: What `on_stop` takes: flatten every leg before stopping, or keep the legs open with
-#: their broker-held stops (16-session-design 3.3, decision 1 of its section 10.0), or
-#: None, the default: flatten the MIS legs and keep the CNC and NRML ones with their GTTs
-#: (20-positional-live 10.2, decision 11.8; an MIS-only session flattens every leg).
-ON_STOP = (None, "flatten", "keep")
 
 
 def kept_on_stop(on_stop: str | None, product: str) -> bool:
@@ -251,39 +246,6 @@ def _names(strategies: Sequence[type[Strategy]]) -> tuple[str, ...]:
     return names
 
 
-def _session_options(
-    account_max_daily_loss: Any, alerts_to: Any, account: Any, live_dir: Any, on_stop: Any
-) -> None:
-    if account_max_daily_loss is not None and positive_amount(account_max_daily_loss) is None:
-        raise ConfigError(
-            "account_max_daily_loss takes a positive number of rupees for all strategies "
-            f"together, or None, not {account_max_daily_loss!r}"
-        )
-    for name, value in (("alerts_to", alerts_to), ("account", account)):
-        if value is not None and not (isinstance(value, str) and value.strip()):
-            raise ConfigError(f"{name} takes a name (a non-blank string) or None, not {value!r}")
-    if live_dir is not None and not isinstance(live_dir, str | os.PathLike):
-        raise ConfigError(f"live_dir takes a folder path or None, not {live_dir!r}")
-    if on_stop not in ON_STOP:
-        raise ConfigError(
-            "on_stop takes None (the default: exit the MIS positions and keep the CNC and "
-            "NRML ones with their GTT stops), 'flatten' (exit every position, then stop) or "
-            f"'keep' (leave the positions with their broker stops), not {on_stop!r}"
-        )
-
-
-def _orders_per_second(value: Any) -> int:
-    """`max_orders_per_second` checked: a whole number of order calls a second, at least
-    1. Raises ConfigError otherwise."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ConfigError(
-            "max_orders_per_second takes a whole number of order calls a second, at least 1 "
-            f"({DEFAULT_ORDERS_PER_SECOND} by default: OpenAlgo's 10 less 2 for your own "
-            f"orders), not {value!r}"
-        )
-    return value
-
-
 def _given(settings: Mapping[str, Any]) -> dict[str, Any]:
     """The settings the call gave: those not left at `bt.backtest`'s default."""
     return {name: value for name, value in settings.items() if value is not BACKTEST_DEFAULT}
@@ -334,12 +296,12 @@ def live_arguments(
     _refuse_not_live(not_live)
     strategies = strategy_classes(strategy, "bt.live")
     names = _names(strategies)
-    if capital is None:
-        raise ConfigError(
-            "bt.live needs capital=: the rupees allocated to each strategy, one number for "
-            "every strategy or a dict by strategy class name (a risk limit, mandatory live)"
-        )
-    _session_options(account_max_daily_loss, alerts_to, account, live_dir, on_stop)
+    session_options(capital, account_max_daily_loss, alerts_to, account, live_dir, on_stop)
+    daily = {
+        "max_trades_per_day": max_trades_per_day,
+        "daily_profit_target": daily_profit_target,
+        "max_order_value": max_order_value,
+    }
     session = {
         "costs": costs,
         "risk_basis": risk_basis,
@@ -369,20 +331,10 @@ def live_arguments(
         account=account,
         live_dir=live_dir,
         on_stop=on_stop,
-        daily_limits=by_strategy(
-            {
-                "max_trades_per_day": max_trades_per_day,
-                "daily_profit_target": daily_profit_target,
-                "max_order_value": max_order_value,
-            },
-            names,
-            owner=SESSION,
-        ),
+        daily_limits=by_strategy(daily, names, owner=SESSION),
         account_max_trades_per_day=account_trade_cap(account_max_trades_per_day),
-        account_daily_profit_target=rupees_amount(
-            account_daily_profit_target, "account_daily_profit_target"
-        ),
-        max_orders_per_second=_orders_per_second(max_orders_per_second),
+        account_daily_profit_target=account_target(account_daily_profit_target),
+        max_orders_per_second=orders_per_second(max_orders_per_second),
         capital_by_name=isinstance(capital, Mapping),
     )
 

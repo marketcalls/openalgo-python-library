@@ -18,7 +18,12 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
   working when the session stopped (`GttsApplied.opening`; the review of unit N5d, round
   2): its place may have reached the broker, and it may have fired since, so the books
   judge it as they judge an entry order that worked at the stop (`_carry_unrecorded`).
-- ModifyPending, modifying: nothing, carried on the terms asked. Resting on the
+- ModifyPending, modifying: nothing, carried on the terms asked, and the next start settles
+  the modify by the GTT book to those terms (`_carry_restore`). A cut of its units under
+  way (an exit waited for it, which the kernel sends only once the cut is answered, so
+  it never went: the review of unit N5d, round 3) is `apply_gtt_modify_refused` instead,
+  carried on the terms that cover the leg's units, which the next start settles the
+  broker's GTT to. Resting on the
   modification's terms: `apply_gtt_modified`, then its later fate. Its replacement's
   place under way (a modify that could not be told, cancelled and placed again: the
   journal's requested, bound to no trigger ID): nothing, carried on the terms asked, and
@@ -73,7 +78,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._engine import call
-from ._carry_rebuild_words import NamedWords, gtt_name, under_way_words, unheard_words
+from ._carry_rebuild_words import (
+    NamedWords,
+    cut_words,
+    gtt_name,
+    under_way_words,
+    unheard_words,
+)
 from ._fill_ledger import FillLedger
 from ._gtt_book import Seen
 from ._gtt_followed import ENDINGS
@@ -177,6 +188,11 @@ def apply(
             continue
         if view["state"] not in _AT_VENUE:
             continue
+        if row is not None and _cut_under_way(view, row):
+            call(engine.apply_gtt_modify_refused, int(view["gtt_id"]))
+            done.applied += 1
+            done.left.append(cut_words(view, row))
+            continue
         step, why = _waiting(view, row)
         if step is _Step.NEVER_SENT:
             continue
@@ -228,6 +244,15 @@ def _waiting(view: Mapping[str, Any], row: GttBinding | None) -> tuple[_Step, st
     if state == "CancelPending" and row.state in _RESTING:
         return _Step.NEVER_SENT, ""
     return _Step.ANSWERED, ""
+
+
+def _cut_under_way(view: Mapping[str, Any], row: GttBinding) -> bool:
+    """Whether GTT `view` waits for a cut of its units that the journal's `row` shows under
+    way (module docstring)."""
+    pending = view.get("pending")
+    if view["state"] != "ModifyPending" or row.state is not GttState.MODIFYING or not pending:
+        return False
+    return float(pending["quantity_units"]) < float(view["quantity_units"])
 
 
 def _answer(engine: Any, view: Mapping[str, Any], row: GttBinding, done: GttsApplied) -> None:

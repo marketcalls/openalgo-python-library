@@ -26,7 +26,8 @@
   by product (`_broker_units`), read just before the close's GTT book read, with the
   read's time and whether the session's own fills on the leg had settled then; without
   that read (a Ctrl+C), the last reconciliation read's, settled when no order of the leg
-  works and no own fill on it came within `_own_fills.POSITION_BOOK_LAG_S` before it. A
+  works (a strategy GTT order resting as a GTT counts for none) and no own fill on it came
+  within `_own_fills.POSITION_BOOK_LAG_S` before it. A
   read whose units are not the leg's (one-sided for CNC: the user's own units beyond it
   count for nothing, `_broker_units.strategy_units`) is never settled: the leg's stop GTT
   may have fired, and a fall measured from such a reference would take a GTT that fired
@@ -50,6 +51,7 @@ from typing import Any
 
 from .._layout import NANOS_PER_SECOND
 from ._broker_units import broker_units, strategy_units
+from ._carry_rebuild_record import resting_gtt_orders
 from ._carry_record import LegReference, write_day_close
 from ._carry_start import REFERENCES_KEY, UNCONFIRMED_KEY
 from ._gtt_types import GttBookSeen, GttEvent, GttOutcome, ReadGtts
@@ -286,8 +288,11 @@ class CarriedLegs:
 
     def _settled(self, trader: Trader, read_ns: int) -> bool:
         """Whether `trader`'s own fills had settled for a read begun at `read_ns`: no order
-        of its leg works, and none of its fills came within the lag before the read."""
-        if trader.working():
+        of its leg works, and none of its fills came within the lag before the read. A
+        strategy GTT order resting at the broker as a GTT is no order working here: it moves
+        the leg only by firing, which the reference is there to judge (the review of unit
+        N5d, round 3; `_carry_rebuild_record.resting_gtt_orders`)."""
+        if set(trader.working()) - resting_gtt_orders(trader.engine, trader.product):
             return False
         fills = [f.at_ns for f in self._session.fills if f.strategy == trader.name]
         return not fills or max(fills) <= read_ns - _LAG_NS

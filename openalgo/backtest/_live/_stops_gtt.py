@@ -8,7 +8,10 @@ its stop is named in an alert or a line are read from the kernel's GTTs of the p
   "Active", and "ModifyPending", whose old terms rest until the modify's answer). One
   whose cancel was handed to the order worker covers nothing (the broker may have
   cancelled it already; `_venue_gtt_known.KernelGtt.cancel_sent`), nor one not confirmed yet
-  ("Requested"), nor one the close's read of the GTT book did not confirm after the
+  ("Requested", or a place carried from an earlier day under way, which the kernel's
+  restore rests and the start settles: `_awaiting`, the review of unit N5d, round 3, its
+  words those of one not confirmed yet), nor one the close's read of the GTT book did not
+  confirm after the
   kernel's session closed (`KernelGtt.unconfirmed`, `_session_carry`: the kernel still
   holds it as resting); one whose cancel the kernel decided and the session never handed
   over (after a guard lock) still rests.
@@ -16,7 +19,11 @@ its stop is named in an alert or a line are read from the kernel's GTTs of the p
   (`KernelGtt.unsettled`: its entries locked with an ERROR alert) still covers the leg
   for the stops supervisor, which must not exit or protect around it, but no line, alert
   or result calls it confirmed: it may have been cancelled or have fired at the broker,
-  so the books come first (`gtt_words`, `gtt_unconfirmed`, `gtt_unsettled`).
+  so the books come first (`gtt_words`, `gtt_unconfirmed`, `gtt_unsettled`). Nor is one
+  the GTT follower last found gone from the book or not told apart (`_gone`: its latest
+  finding in flight or a mismatch, which the kernel still holds resting) called confirmed
+  while that stands (the review of unit N5d, round 3: a start's line named a carried stop
+  GTT confirmed that the start's own read had found gone).
 - **Guarded**: the leg was given a stop GTT, resting, ended or fired.
 - **Waiting**: a stop GTT's place or modify waits for its answer; **cancelling**: a stop
   GTT's cancel does.
@@ -30,6 +37,7 @@ from typing import Any
 
 from .._engine import call
 from .._products import OVERNIGHT_PRODUCTS
+from ._gtt_types import GttEvent
 from ._plan_catch_up import INSTRUMENT
 
 #: The kernel's states (the binding's `GTT_STATES`) of a stop GTT that rests confirmed,
@@ -37,6 +45,9 @@ from ._plan_catch_up import INSTRUMENT
 RESTING = frozenset({"Active", "ModifyPending"})
 REQUESTED = "Requested"
 CANCEL_PENDING = "CancelPending"
+#: The GTT follower's findings of a stop GTT the kernel still holds resting that say it
+#: went from the book or cannot be told apart (`_gone`).
+_MAY_BE_GONE = frozenset({GttEvent.IN_FLIGHT, GttEvent.MISMATCH})
 #: What a carried leg whose stop GTT the close did not confirm asks of the operator.
 PLACE_GTT_BY_HAND = "place its stop GTT in OpenAlgo by hand before the next open"
 #: The same in a line of a leg left open, which the operator reads once the session ended:
@@ -80,7 +91,7 @@ def resting_gtts(trader: Any) -> list[dict[str, Any]]:
 
 
 def _rests(trader: Any, gtt: dict[str, Any]) -> bool:
-    if _unconfirmed(trader, gtt):
+    if _unconfirmed(trader, gtt) or _awaiting(trader, gtt):
         return False
     if gtt["state"] in RESTING:
         return True
@@ -91,6 +102,25 @@ def _unconfirmed(trader: Any, gtt: dict[str, Any]) -> str:
     """Why the close's read did not confirm `gtt`, or "" (module docstring)."""
     known = None if trader.gtts is None else trader.gtts.gtt(int(gtt["gtt_id"]))
     return "" if known is None else known.unconfirmed
+
+
+def _gone(trader: Any, gtt: dict[str, Any]) -> bool:
+    """Whether the GTT follower's latest finding of `gtt` says it went from the book or
+    cannot be told apart, while the kernel still holds it resting (module docstring)."""
+    known = None if trader.gtts is None else trader.gtts.gtt(int(gtt["gtt_id"]))
+    return known is not None and known.finding in _MAY_BE_GONE
+
+
+def _awaiting(trader: Any, gtt: dict[str, Any]) -> bool:
+    """Whether `gtt` rests in the kernel only as a place carried under way that the start
+    settles and has not answered (module docstring): its place was handed over again, no
+    answer bound it, and the restart did not leave it unsettled; or whether a restart
+    settles a modify of it the crash caught under way (`KernelGtt.settling`), its terms at
+    the broker not known until that is answered."""
+    known = None if trader.gtts is None else trader.gtts.gtt(int(gtt["gtt_id"]))
+    if known is None or known.unsettled:
+        return False
+    return known.settling or (known.seq is None and gtt["state"] == "Active")
 
 
 def _unsettled(trader: Any, gtt: dict[str, Any]) -> bool:
@@ -104,9 +134,18 @@ def _cancel_sent(trader: Any, gtt: dict[str, Any]) -> bool:
     return known is not None and known.cancel_sent
 
 
+def gtt_gone(trader: Any) -> bool:
+    """Whether a stop GTT of the leg the stops supervisor counts as resting is one the
+    follower last found gone or not told apart (`_gone`): no line calls it confirmed."""
+    return any(_gone(trader, gtt) for gtt in resting_gtts(trader))
+
+
 def gtt_waiting(trader: Any) -> bool:
     """Whether a stop GTT of the leg waits for the answer to its place or modify."""
-    return any(gtt["state"] in (REQUESTED, "ModifyPending") for gtt in stop_gtts(trader))
+    return any(
+        gtt["state"] in (REQUESTED, "ModifyPending") or _awaiting(trader, gtt)
+        for gtt in stop_gtts(trader)
+    )
 
 
 def gtt_cancelling(trader: Any) -> bool:
@@ -123,7 +162,7 @@ def gtt_words(trader: Any) -> str:
     cancelled, not confirmed yet, or "" for none."""
     gtts = stop_gtts(trader)
     resting = resting_gtts(trader)
-    settled = [gtt for gtt in resting if not _unsettled(trader, gtt)]
+    settled = [gtt for gtt in resting if not _unsettled(trader, gtt) and not _gone(trader, gtt)]
     if settled:
         gtt = settled[-1]
         words = (
@@ -137,6 +176,12 @@ def gtt_words(trader: Any) -> str:
                 f"{round(pending['quantity_units'])} units"
             )
         return words
+    gone = [gtt for gtt in resting if _gone(trader, gtt)]
+    if gone:
+        return (
+            f"{_name(trader, gone[-1])} not confirmed at the broker: it went from the GTT "
+            "book, and whether it fired is not known yet"
+        )
     if resting:
         return (
             f"{_name(trader, resting[-1])} not confirmed at the broker: the restart could not "
@@ -151,7 +196,7 @@ def gtt_words(trader: Any) -> str:
             f"{_name(trader, gtt)} not confirmed at the broker after the close "
             f"({_unconfirmed(trader, gtt)})"
         )
-    if any(gtt["state"] == REQUESTED for gtt in gtts):
+    if any(gtt["state"] == REQUESTED or _awaiting(trader, gtt) for gtt in gtts):
         return f"{_name(trader, gtts[-1])} not confirmed at the broker yet"
     return ""
 
@@ -161,7 +206,7 @@ def gtt_unconfirmed(trader: Any) -> bool:
     could not tell where it stands, and none resting confirmed: its line asks the operator
     to check the books, then place it by hand."""
     resting = resting_gtts(trader)
-    if any(not _unsettled(trader, gtt) for gtt in resting):
+    if any(not _unsettled(trader, gtt) and not _gone(trader, gtt) for gtt in resting):
         return False
     return bool(resting) or any(_unconfirmed(trader, gtt) for gtt in stop_gtts(trader))
 
@@ -216,6 +261,7 @@ __all__ = [
     "RESTING",
     "gtt_cancelling",
     "gtt_cover",
+    "gtt_gone",
     "gtt_guarded",
     "gtt_trigger_id",
     "gtt_unconfirmed",

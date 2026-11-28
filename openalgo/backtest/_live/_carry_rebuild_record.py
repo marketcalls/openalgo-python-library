@@ -4,8 +4,12 @@ lead's ruling N5c-2), split from it so each module keeps one job.
 
 - **The leg's reference** of the broker's units: the save's last reconciliation read, when
   it still holds (settled, no order of the session working when it stopped, the units the
-  leg's, and nothing of the day's orders filled after the read). With none, a stop GTT
-  gone from the next start's book is a mismatch, as for any record without one.
+  leg's, and nothing of the day's orders filled after the read). A strategy GTT order
+  resting at the broker as a GTT (`resting_gtt_orders`) is no order working here: it moves
+  the leg only by firing, which the reference is there to judge (the review of unit N5d,
+  round 3: a `validity="gtt"` entry that fires while no session runs is then the
+  strategy's, its rise from the reference by its units). With none, a stop GTT gone from
+  the next start's book is a mismatch, as for any record without one.
 - **Each carried GTT that reference confirms**: the journal's state history shows a read
   of the GTT book found it resting at the reference's read, so it had not fired then (the
   lead's ruling N5d-1: its current state, triggered once the session found it gone after
@@ -22,11 +26,15 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .._engine import call
 from ._broker_units import strategy_units
 from ._carry_start import BINDINGS_KEY, CONFIRMED_KEY, REFERENCES_KEY, UNCONFIRMED_KEY
 from ._journal_gtt_rows import GttBinding, GttState
+from ._plan_catch_up import INSTRUMENT
 from .journal import Journal
 
+#: The kernel's states of a GTT that rests at the broker, its place answered.
+_GTT_RESTING = frozenset({"Active", "ModifyPending", "CancelPending"})
 #: Why a rebuilt record's stop GTTs are not confirmed.
 NOT_CONFIRMED = "the session stopped before its close read the GTT book"
 
@@ -57,6 +65,20 @@ def add_record_parts(
         if gtt not in confirmed
     ]
     carried[BINDINGS_KEY] = [{"gtt": gtt, "seq": rows[gtt].seq} for gtt in gtts]
+
+
+def resting_gtt_orders(engine: Any, product: str) -> set[int]:
+    """The kernel orders of the strategy's GTT orders that rest at the broker as GTTs in
+    `engine` (its rebuilt session): a `validity="gtt"` entry whose place was answered and
+    that has not fired (module docstring). One whose place was under way may have landed
+    and fired after the read, so it is not among them."""
+    return {
+        int(view["order_id"])
+        for view in call(engine.gtts, INSTRUMENT, product)
+        if view["purpose"] != "stop"
+        and view.get("order_id") is not None
+        and view["state"] in _GTT_RESTING
+    }
 
 
 def _reference(
@@ -107,4 +129,4 @@ def _confirmed(row: GttBinding, read_ns: int | None, journal: Journal) -> bool:
     return bool(before) and before[-1] is GttState.ACTIVE
 
 
-__all__ = ["NOT_CONFIRMED", "add_record_parts"]
+__all__ = ["NOT_CONFIRMED", "add_record_parts", "resting_gtt_orders"]

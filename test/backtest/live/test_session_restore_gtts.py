@@ -68,6 +68,8 @@ def row(state, terms=RESTING, trigger_id="261116000001"):
         (view("Requested"), row(GttState.NOT_PLACED, trigger_id=None), Settle.PLACE),
         # Under way when the crash came: settled as an unanswered place (N5a-5).
         (view("Requested"), row(GttState.REQUESTED, trigger_id=None), Settle.SETTLE_PLACE),
+        # A modify the crash caught under way: settled by the GTT book (N5d review round 3).
+        (view("ModifyPending", MODIFIED), row(GttState.MODIFYING), Settle.SETTLE_MODIFY),
     ],
     ids=[
         "place never sent",
@@ -81,6 +83,7 @@ def row(state, terms=RESTING, trigger_id="261116000001"):
         "cancelled",
         "place refused or not sent",
         "place sent, unanswered",
+        "modify sent, unanswered",
     ],
 )
 def test_a_restored_gtt_the_journal_explains_is_taken_back(kernel, journal, expected):
@@ -92,7 +95,6 @@ def test_a_restored_gtt_the_journal_explains_is_taken_back(kernel, journal, expe
     [
         (view("Active"), None),
         (view("Active"), row(GttState.ACTIVE, MODIFIED)),
-        (view("ModifyPending", MODIFIED), row(GttState.MODIFYING)),
         (view("CancelPending"), row(GttState.CANCELLING)),
         (view("CancelPending"), None),
         (view("Active"), row(GttState.ENDED)),
@@ -101,7 +103,6 @@ def test_a_restored_gtt_the_journal_explains_is_taken_back(kernel, journal, expe
     ids=[
         "resting, not in the journal",
         "resting at other terms",
-        "modify sent, unanswered",
         "cancel sent, unanswered",
         "cancelling, not in the journal",
         "resting, ended outside",

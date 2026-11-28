@@ -11,14 +11,22 @@ Times are UTC nanoseconds, quantities signed whole units. Used by the worker's t
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Sequence
 
 from ._carry_start import CarriedReference
 from ._gtt_followed import Followed
 from ._gtt_reads import BookRead, GttReader, LegKey
-from ._gtt_units import References
+from ._gtt_units import Reference, References
 from ._journal_gtt_rows import GttBinding, GttState, GttTerms
 from .journal import Journal
+
+#: The journal's note of a fired GTT whose child was bound before the session stopped and
+#: whose FIRED a restart writes (`FollowerIntake.restore`).
+CHILD_BOUND_NOTE = (
+    "its child is order {order_id}, bound before the session stopped: its FIRED written at "
+    "the restart"
+)
 
 
 class FollowerIntake:
@@ -40,23 +48,32 @@ class FollowerIntake:
         """Judge `read` (`_gtt_follow.GttFollower.observe`)."""
         raise NotImplementedError
 
-    def restore(self, carried: Sequence[CarriedReference] = ()) -> None:
+    def restore(self, carried: Sequence[CarriedReference] = (), day: dt.date | None = None) -> None:
         """Follow every GTT of the journal the broker holds that has not ended, and read
         the book at the first step when there is any (20-positional-live 4.2 step 5). Its
         child is looked for from its last change in the journal (it was placed or modified
-        then). It has no reference until a settled read shows it resting (`_gtt_units`),
-        but a GTT carried from an earlier day by a day-close record (`carried`,
-        `_carry_start.carried_references`; the lead's ruling N5a-1 (3)): its leg's units
-        read at that close are the leg's reference, with nothing of the session's own filled
-        on it then (the order path follows today's orders only), and the GTT's own when the
-        close's read confirmed it resting, which is then its last resting read too; it is
-        also the reference from before the place of a GTT of the leg recorded after it (a
-        place a restart finds under way, `_gtt_send`). One the close did not confirm is
-        judged by the first read of the GTT book: resting, it takes the leg's reference
-        then; gone, it has none (a MISMATCH). A same-day restart gives the references of the
-        day's saves the same way (`_restart_references`), each with the session's own
-        units on the leg then (`CarriedReference.own`)."""
-        gtts = self._journal.open_gtts()
+        then). One the journal shows triggered with its child bound on trading `day` (the
+        session's) fired and was resolved: the process ended between the two writes of
+        `bind_child`, so the second is made now (FIRED, `CHILD_BOUND_NOTE`) and it is not
+        followed; the restart hands its child to the loop as it does a FIRED one
+        (`_session_restore_gtts`), and its child's fills count in the leg's journal
+        position (`_restart_fired`). A child bound on an earlier day is no order of
+        today's books, so such a GTT is followed and judged by its leg's units, as any GTT
+        gone from the book. A GTT has no reference until a settled read shows it resting
+        (`_gtt_units`), but a GTT carried from an earlier day by a day-close record
+        (`carried`, `_carry_start.carried_references`; the lead's ruling N5a-1 (3)): its
+        leg's units read at that close are the leg's reference, with nothing of the
+        session's own filled on it then (the order path follows today's orders only), and
+        the GTT's own when the close's read confirmed it resting, which is then its last
+        resting read too; it is also the reference from before the place of a GTT of the
+        leg recorded after it (a place a restart finds under way, `_gtt_send`). One the
+        close did not confirm is judged by the first read of the GTT book: resting, it
+        takes the leg's reference then; gone, it has none (a MISMATCH), unless the start's
+        read of its leg showed exactly the session's units (`held_at_start`). A same-day
+        restart gives the references of the day's saves the same way
+        (`_restart_references`), each with the session's own units on the leg then
+        (`CarriedReference.own`)."""
+        gtts = [gtt for gtt in self._journal.open_gtts() if not self._resolved(gtt, day)]
         for gtt in gtts:
             if gtt.trigger_id is not None:
                 self._followed[gtt.seq] = Followed(gtt, active_ns=self._last_change(gtt))
@@ -71,6 +88,20 @@ class FollowerIntake:
                 if _leg_of(later) == leg and later.recorded_ns > read_ns:
                     self._references.pin(later.seq, leg)
         self._asked = bool(self._followed)
+
+    def _resolved(self, gtt: GttBinding, day: dt.date | None) -> bool:
+        """Whether `gtt`, triggered in the journal with its child bound on `day`, is
+        resolved: its FIRED is written now (`restore`). Raises JournalError when the journal
+        cannot be read or written."""
+        if day is None or gtt.state is not GttState.TRIGGERED:
+            return False
+        child = self._journal.gtt_child(gtt.seq)
+        if child is None or child.day != day:
+            return False
+        self._journal.set_gtt_state(
+            gtt.seq, GttState.FIRED, note=CHILD_BOUND_NOTE.format(order_id=child.order_id)
+        )
+        return True
 
     def _last_change(self, gtt: GttBinding) -> int:
         """When the journal last noted `gtt` placed, resting or being changed (UTC ns),
@@ -109,6 +140,26 @@ class FollowerIntake:
             return False
         self._references.take(leg, units, own.units(leg), read_ns)
         return True
+
+    def held_at_start(self, leg: LegKey, units: int, read_ns: int) -> None:
+        """The start's read of the books, begun at `read_ns` (UTC ns), showed `leg` holding
+        `units`, exactly the units the session holds on it (`_gtt_types.LegHeld`,
+        `_restart_held`): no GTT of the leg had moved them, by a fill of its child, when
+        the read was made. Each GTT of the leg the journal holds open with no reference
+        takes that read as its own (`_gtt_units.References.give`): one that went from the
+        book, or whose place was under way at the crash, is then judged by its leg's units
+        from it, as a GTT with a reference from before its place is (`_gtt_confirm`,
+        `_gtt_follow`). Nothing is taken while the session's own fills on the leg may have
+        moved since the read (`_own_fills.OwnFills.quiet_since`). Raises JournalError when
+        the journal cannot be read."""
+        own = self._reader.own
+        if not own.quiet_since(leg, read_ns):
+            return
+        mine = own.units(leg)
+        self._references.take(leg, units, mine, read_ns)
+        for gtt in self._journal.open_gtts():
+            if _leg_of(gtt) == leg and self._references.of(gtt.seq) is None:
+                self._references.give(gtt.seq, Reference(units, mine))
 
     def placing(self, seq: int, leg: LegKey) -> None:
         """GTT `seq`'s place on `leg` is about to be sent: the leg's latest reference is
@@ -180,4 +231,4 @@ def _leg_of(gtt: GttBinding) -> LegKey:
     return gtt.symbol, gtt.exchange, gtt.product
 
 
-__all__ = ["FollowerIntake"]
+__all__ = ["CHILD_BOUND_NOTE", "FollowerIntake"]

@@ -24,16 +24,17 @@ session's own fills on the leg had not settled (`_own_fills`) is never a referen
 
 **What a read says** (`_gtt_book.Seen`, the table of 3.1): resting, the GTT takes its
 leg's latest reference; a resting row that shows another trigger or other units than the
-journal's is posted once as OTHER_TERMS and stays followed; an unknown status is taken as
-resting, with an ERROR alert once per GTT (3.1 asks for a WARN; the alerts have no such
-kind); ended without firing (cancelled, deleted, disabled), expired or rejected after
-placement, the GTT ends in the journal and its outcome is posted (the session places it
-again, 3.4); fired or gone, its leg is in flight (IN_FLIGHT posted) while its child is
-looked for. A GTT taken as gone that a later read shows resting (a book that left it out
-of a read) rests again: RESTING is posted and nothing fired. A GTT whose row cannot be
-read is not judged by that read. A GTT with a call of the order worker pending is the
-call's to judge (`hold`), and still takes its leg's reference when a read shows it
-resting.
+journal's is posted once as OTHER_TERMS and stays followed (but for one the journal shows
+modifying, a modify a crash caught under way, whose terms the restart's settle judges); an
+unknown status is taken as resting, with an ERROR alert once per GTT (3.1 asks for a WARN;
+the alerts have no such kind); ended without firing (cancelled, deleted, disabled),
+expired or rejected after placement, the GTT ends in the journal and its outcome is posted
+(the session places it again, 3.4); fired or gone, its leg is in flight (IN_FLIGHT
+posted) while its child is looked for. A GTT taken as gone that a later read shows resting
+(a book that left it out of a read) rests again: RESTING is posted and nothing fired. A
+GTT whose row cannot be read is not judged by that read. A GTT with a call of the order
+worker pending is the call's to judge (`hold`), and still takes its leg's reference when
+a read shows it resting.
 
 **The child** (3.2, 3.3; `_gtt_child`): the sandbox's book names it, for a GTT that rested
 today (one carried from a day it last rested on may have fired on a day no session ran,
@@ -223,7 +224,10 @@ class GttFollower(FollowerIntake):
         if followed.gtt.state is GttState.PLACED:
             self._journal.set_gtt_state(followed.gtt.seq, GttState.ACTIVE)
             followed.gtt = dataclasses.replace(followed.gtt, state=GttState.ACTIVE)
-        words = "" if row is None else other_terms(followed, row)
+        # A modify the crash caught under way leaves the journal's terms behind the
+        # broker's: the restart's settle of it judges the terms (`_gtt_send`).
+        modifying = followed.gtt.state is GttState.MODIFYING
+        words = "" if row is None or modifying else other_terms(followed, row)
         if words:
             gtt = followed.gtt
             logger.warning("GTT %s of %s: %s", gtt.trigger_id, gtt.strategy, words)

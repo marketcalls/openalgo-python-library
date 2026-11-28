@@ -42,8 +42,12 @@ the GTT cannot be read (`Seen.UNREADABLE`) is no miss: it says nothing of the GT
   be read may be this place too: it is never placed again beside one (UNRESOLVED once
   misses decide); a row of another instrument says nothing of it.
 - **A modify** is confirmed by the read showing its trigger and units, compared by value
-  (MODIFIED). A book that leaves its row out is read again until misses decide, as for a
-  place: a broker's book can drop a row from one read. The old terms once misses decide:
+  (MODIFIED). A modify the crash caught under way (`Pending.settling`: the journal shows
+  it modifying at a restart, the review of unit N5d, round 3) is settled by the book
+  before anything is sent: its terms resting, MODIFIED; its old terms resting, it is sent
+  again (MODIFY_AGAIN); anything else as an unanswered modify's. A book that leaves its
+  row out is read again until misses decide, as for a place: a broker's book can drop a
+  row from one read. The old terms once misses decide:
   an unanswered modify the server has finished with was not made (MODIFY_REFUSED); an
   answered one, or one the server may still apply, cannot be told. A modify that cannot
   be told, or that half-applied (other terms), is cancelled and the GTT placed again
@@ -104,7 +108,8 @@ class Pending:
     read that misses counts (`misses_from_ns`), the reads that missed it, the order-book
     reads that found no child of a cancelled GTT, and when to read again; and when the
     first read that found the leg's units not settled was made (None: none has), from
-    which the wait for them is bounded (`units_waited_out`)."""
+    which the wait for them is bounded (`units_waited_out`); and whether it is a modify the
+    crash caught under way, settled by the book before anything is sent (`settling`)."""
 
     stage: Stage
     request: GttRequest
@@ -120,6 +125,7 @@ class Pending:
     child_reads: int = 0
     next_ns: int = 0
     units_wait_ns: int | None = None
+    settling: bool = False
 
     def units_waited_out(self, read: BookRead) -> bool:
         """Whether the wait for the leg's units to settle, which begins at `read` unless it
@@ -144,6 +150,8 @@ class Step(enum.Enum):
     CHILD_CHECK = "child_check"
     #: Read the order book for a child of an unanswered place before it is placed again.
     FIRED_CHECK = "fired_check"
+    #: A modify the crash caught under way whose GTT rests on its old terms: sent now.
+    MODIFY_AGAIN = "modify_again"
 
 
 @dataclass(frozen=True)
@@ -304,6 +312,10 @@ def _modify(pending: Pending, rows: Mapping[str, GttRow], read_ns: int) -> Verdi
     old = pending.old_terms
     if old is None or not row.shows(old):
         return Verdict(Step.REPLACE, message="the GTT book shows other terms than either")
+    if pending.settling:
+        # It never reached the broker, or the broker did not make it: the same modify
+        # again leaves the GTT on its terms whichever way a late one lands.
+        return Verdict(Step.MODIFY_AGAIN)
     if _missed(pending, read_ns):
         return WAIT
     if pending.answered:

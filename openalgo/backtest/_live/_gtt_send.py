@@ -176,6 +176,26 @@ class GttSender(Confirmations):
         gtt = self._known(request)
         if gtt is None:
             return
+        if gtt.state is GttState.MODIFYING:
+            self._settle_modify(request, gtt)
+            return
+        self._send_modify(request, gtt)
+
+    def _settle_modify(self, request: GttRequest, gtt: GttBinding) -> None:
+        """A modify of a GTT the journal shows modifying already: only a restart hands one
+        (one call at a time per GTT, and a confirmed or refused modify leaves the journal's
+        GTT resting), the modify the crash caught under way (the review of unit N5d, round
+        3). Settled by the GTT book before anything is sent (`_gtt_confirm`): resting on
+        its terms it is MODIFIED; on the journal's terms from before it, sent again. The
+        journal's terms are the modify's once a confirmation wrote them, so nothing older
+        is known then."""
+        old = None if gtt.terms == request.terms else gtt.terms
+        trigger_id = gtt.trigger_id or ""
+        pending = Pending(Stage.MODIFY, request, gtt.seq, trigger_id, False, old, settling=True)
+        under_way = CallResult(CallKind.UNANSWERED, sent_ns=gtt.changed_ns, finished=False)
+        self._start(pending, under_way)
+
+    def _send_modify(self, request: GttRequest, gtt: GttBinding) -> None:
         self._journal.set_gtt_state(gtt.seq, GttState.MODIFYING)
         trigger_id = gtt.trigger_id or ""
         result = self._calls.modify(request, trigger_id)
