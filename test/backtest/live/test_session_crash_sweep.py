@@ -121,8 +121,9 @@ def test_every_crash_point_continues_with_the_invariants_kept(
                 if run_first(sweep) is not None:
                     broken.append(f"{target} {event}: the process did not end there")
                     continue
+                since = len(caplog.records)
                 outcome = continuation(sweep)
-                found = check(sweep, outcome, alerted(caplog))
+                found = check(sweep, outcome, alerted(caplog), alerted(caplog, since))
             where = f"crash point {target} ({event}), {continuation.__name__}"
             broken += [f"{where}: {each}" for each in found]
     if broken:

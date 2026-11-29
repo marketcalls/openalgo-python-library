@@ -15,7 +15,10 @@ the order worker until the worker's answer (20-positional-live 2, "Day 1, entry 
 lead's ruling N3b-2): the worker answers PLACED only once a read of the GTT book shows it
 resting. The exit then waits for the GTT's cancel, which waits for the place's answer. A
 place the exit guard holds has not been handed over, so its deadline has not begun (the
-guard's own ERROR alert names it, as for a held stop order).
+guard's own ERROR alert names it, as for a held stop order). Nor has a restart's settle of
+a place under way at the crash (`_venue_gtts.GttMap.handed`): it sends nothing until the
+GTT book has judged that place, and the exit would wait for that answer anyway, then
+cancel the very stop the settle confirms (the review of unit N5d, round 3).
 
 Times are UTC nanoseconds. Used by the loop only.
 """

@@ -11,9 +11,10 @@ continuation, which these checks judge at its end over the fake's books.
   rest).
 - **No stop called confirmed that the broker does not hold** (`no_stop_falsely_confirmed`):
   a position of the outcome whose stop is confirmed has one resting at the broker for no
-  more units than it holds; and no line the continuation printed calls a stop GTT
-  confirmed at the broker that it names by no trigger ID (a place never answered), or by
-  the trigger ID of a GTT the broker had ended before the continuation began.
+  more units than it holds; and no line the continuation printed, nor any alert it sent,
+  calls a stop GTT confirmed at the broker that it names by no trigger ID (a place never
+  answered), or by the trigger ID of a GTT the broker had ended before the continuation
+  began.
 
 Quantities are whole units, times UTC nanoseconds on the fake's clock.
 """
@@ -54,7 +55,7 @@ def one_stop_for_the_units(sweep: Any, held: int) -> list[str]:
 
 def no_stop_falsely_confirmed(sweep: Any, outcome: Any, lines: list[str]) -> list[str]:
     """No stop called confirmed that the broker does not hold (module docstring); `lines`
-    are those the continuation printed."""
+    are those the continuation printed and the texts of the alerts it sent."""
     fake, name = sweep.world.fake, sweep.strategy.__name__
     gtts = {gtt.trigger_id: gtt for gtt in fake.gtts(fake.mode)}
     resting = [g.quantity for g in gtts.values() if g.active and g.strategy == name]

@@ -40,6 +40,7 @@ from crash_sweep import (
     continue_same_day,
     crashed_at,
 )
+from crash_sweep_protect import CONFIRMED
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES
 from session_samples import alerts
@@ -148,13 +149,18 @@ def test_a_next_day_that_cannot_tell_never_calls_a_stop_gtt_confirmed(
         name, "20-positional-live 3.1: a place under way that cannot be told is never placed"
     )
     try:
+        caplog.clear()
         outcome = continue_next_day(sweep, before_start=bought_by_hand(leg.units))
         assert stop_gtts(sweep) == []
         (position,) = [p for p in outcome.open_positions if p.strategy == name]
         assert position.stop_confirmed is False
         lines = sweep.world.lines[sweep.lines_from :]
-        assert not [line for line in lines if "stop GTT confirmed at the broker" in line]
+        assert not [line for line in lines if CONFIRMED.search(line)]
         assert [line for line in lines if "stop GTT not confirmed at the broker" in line]
+        # The Ctrl+C's alert of the legs it keeps carried says the same.
+        carried = [a for a in alerts(caplog, "session") if "Carried overnight:" in a]
+        assert carried
+        assert not [a for a in carried if CONFIRMED.search(a)]
         # Its record was rebuilt from the last save: no day-close record is named for it.
         assert [line for line in lines if f"continued from its session of {DAY1}" in line]
         assert not [line for line in lines if "continued from its day-close record" in line]

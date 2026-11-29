@@ -41,20 +41,20 @@ units than the account holds on the leg's side; never an exit the books do not e
 (each fill the engine took is a broker order's, by units, or a fired GTT's missed child,
 flagged price_unverified; no fill adopted from another order's trade, since no other
 order trades); entries locked exactly with an alert (a reconciliation or GTT lock comes
-with an ERROR or RECONCILE_MISMATCH alert naming the strategy, the engine's units equal the
+with an ERROR or RECONCILE_MISMATCH alert naming the strategy; the engine's units equal the
 broker's, but after a sale by hand under such a lock, or under a reconciliation lock for
-an exit order that worked at the crash, continued on a later day (`EXIT_UNHEARD`), and
-with nothing done outside the
-session no reconciliation lock stands while they are equal, nor a lock of a GTT whose fate
-is unknown while every GTT of the strategy rests followed); every order working and GTT
-resting at the broker is followed by the session (the journal's open orders and GTTs) or
-named in its lines; and the leg is protected at the end (`crash_sweep_protect`: one stop at
-the broker for the units held, and no stop called confirmed that the broker does not hold;
-the session invariant "protected" is waived for the crashed run only, whose windows end
-with the process). A start refused is a finding too, unless the scenario's crash point makes the
-refusal the design's (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and
-`FLAT_REFUSAL` when its words name each order of the strategy still working at the
-broker, which a refused start leaves there). The session invariants of 16-session-design
+an exit order that worked at the crash, continued on a later day (`EXIT_UNHEARD`); and with
+nothing done outside the session no reconciliation lock stands while they are equal, nor a
+lock of a GTT whose fate is unknown while every GTT of the strategy rests followed); every
+order working and GTT resting at the broker is followed by the session (the journal's open
+orders and GTTs) or named in its lines; and the leg is protected at the end
+(`crash_sweep_protect`: one stop at the broker for the units held, and no line or alert
+calling a stop confirmed that the broker does not hold; the session invariant "protected"
+is waived for the crashed run only, whose windows end with the process). A start refused
+is a finding too, unless the scenario's crash point makes the refusal the design's
+(`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and `FLAT_REFUSAL` when its
+words name each order of the strategy still working at the broker, which a refused start
+leaves there). The session invariants of 16-session-design
 7.1 run too; after a sale by hand that the next day's start finds settled (`SETTLED`), the
 sum rule is waived: the strategy starts flat, and no kernel holds the earlier day's fills;
 and isolation (I5) is waived when the start bound the sale by hand, in a broker's order
@@ -71,7 +71,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
@@ -143,15 +143,21 @@ FLAT_REFUSAL = "OpenAlgo's books show none and no trade explains it"
 #: crash lost) the order book cannot tell apart from the sale by hand, which has its very
 #: shape (16-session-design 5.5): kept after a sale by hand too.
 AMBIGUOUS_REFUSAL = "cannot be told apart in the order book from"
-#: The ruling (the review of unit N5d, round 3) that excuses the engine's units differing
-#: from the broker's after a continuation: an exit order that worked at a crash before the
-#: day-close record, continued on a later day, whose fill cannot be told then
-#: (`_exit_unheard`). A same-day restart reads its fill in the order and trade books.
+#: The one difference of the engine's units from the broker's that the sweep accepts beside
+#: a sale by hand (put to the lead for a ruling, the review of unit N5d, round 3, finding 4;
+#: it follows 20-positional-live 4.3 and 7.3): an exit order that worked at a crash before
+#: the day-close record, continued on a later day, whose fill cannot be told then
+#: (`_exit_unheard`), so the start locks entries as a mismatch with an alert and exits
+#: nothing. Seen on the partial exit's order of 5 units, continued the next day: the engine
+#: holds 10, the broker 5 with the stop GTT cut to 5. A same-day restart reads its fill in
+#: the order and trade books.
 EXIT_UNHEARD = "an exit that worked at the crash, continued on a later day"
 #: The banner's words of a strategy whose earlier day's session, which stopped without its
 #: day-close record, the books show settled by hand: it starts flat
 #: (`_carry_unrecorded.Unrecorded.settled`).
 SETTLED = "with no day-close record is closed at the broker"
+#: How the alerts that tell a lock begin (an ERROR or RECONCILE_MISMATCH alert, `alerted`).
+LOCK_ALERTS = ("alert error: ", "alert reconcile_mismatch: ")
 #: How long each continuation runs, seconds, and the wait before a same-day restart.
 SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
 #: After a crash, when a sale by hand is made (seconds; before the restart), and how far the
@@ -605,10 +611,14 @@ def _run(sweep: Sweep) -> Any:
         return error
 
 
-def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
+def check(
+    sweep: Sweep, outcome: Any, alerted: list[str], said: Sequence[str] | None = None
+) -> list[str]:
     """The invariants (module docstring) after a continuation whose `outcome` is given
-    (or the error that refused it), `alerted` the texts of the runs' ERROR and
-    RECONCILE_MISMATCH alerts: each one broken, in words, none when all hold."""
+    (or the error that refused it), `alerted` the texts of the runs' alerts and `said`
+    those of the continuation alone (`alerted`; None: `alerted` are the continuation's, a
+    caller that cleared the log before it): each one broken, in words, none when all
+    hold."""
     if isinstance(outcome, Exception):
         if _decided(outcome) or _ambiguous(sweep, outcome):
             return []
@@ -635,7 +645,9 @@ def check(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str]:
     broken += _followed(sweep)
     broken += one_stop_for_the_units(sweep, _held(sweep.world.fake._venue, sweep.leg))
     lines = sweep.world.lines[sweep.lines_from :]
-    broken += no_stop_falsely_confirmed(sweep, outcome, lines)
+    broken += no_stop_falsely_confirmed(
+        sweep, outcome, [*lines, *(alerted if said is None else said)]
+    )
     try:
         sweep.world.trace.check_now(assert_session_invariants)
     except InvariantBroken as error:
@@ -765,7 +777,8 @@ def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str
     locked = {lock.reason for lock in outcome.locks if lock.strategy == name} & CANNOT_TELL
     engine = sum(round(p.units) for p in outcome.open_positions if p.strategy == name)
     broker = _held(sweep.world.fake._venue, sweep.leg)
-    if locked and not any(name in text for text in alerted):
+    told = [text for text in alerted if text.startswith(LOCK_ALERTS)]
+    if locked and not any(name in text for text in told):
         return [f"entries locked ({sorted(locked)}) with no alert naming {name}"]
     excused = sweep.sold_by_hand or (RECONCILIATION in locked and _exit_unheard(sweep))
     if engine != broker and (not locked or not excused):
@@ -847,11 +860,13 @@ def _day_of(world: Any) -> dt.date:
     return world.day
 
 
-def alerted(caplog: Any) -> list[str]:
-    """The texts of the ERROR and RECONCILE_MISMATCH alerts in `caplog`'s records (the
-    alerts log each one they queue)."""
-    tags = ("alert error: ", "alert reconcile_mismatch: ")
-    return [r.getMessage() for r in caplog.records if r.getMessage().startswith(tags)]
+def alerted(caplog: Any, since: int = 0) -> list[str]:
+    """The texts of the alerts in `caplog`'s records from its record `since` on (the alerts
+    log each one they queue, "alert <kind>: " first): a lock is told by an ERROR or
+    RECONCILE_MISMATCH one (`LOCK_ALERTS`), and no alert of a continuation, as no line of
+    it, may call a stop confirmed that the broker does not hold (`crash_sweep_protect`)."""
+    records = caplog.records[since:]
+    return [r.getMessage() for r in records if r.getMessage().startswith("alert ")]
 
 
 __all__ = [
