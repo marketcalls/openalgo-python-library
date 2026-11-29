@@ -262,6 +262,38 @@ def test_a_square_off_before_every_bar_close_in_the_window_is_warned_once():
     assert line in result.warnings
 
 
+def test_a_delay_that_fills_every_entry_at_or_after_the_square_off_is_warned_once():
+    # Review round 2 of unit N5e, finding 3: held one bar, the entry decided at the 10:15
+    # close fills at the 11:15 close, after square_off 11:00, and so on through the session.
+    result, caught = run(BuyWhenFlat, "1h", "MIS", delay_entries=1, square_off="11:00")
+
+    line = (
+        "No MIS position can be held: with delay_entries=1, every MIS entry decided at a 1h "
+        "bar close inside the MIS entry window, 09:15 to 15:00 (entry_from to entry_until), "
+        "fills at or after square_off 11:00 or is not placed, in every session of the run. "
+        f"The strategy decides at the close of each of its bars ({HOURLY_CLOSES}), and "
+        "delay_entries holds each entry until 1 more bar has closed, so each MIS entry is "
+        "squared off as it fills: every trade is a round trip of no length that pays its "
+        "charges. Give square_off a later time, lower delay_entries, use a shorter interval, "
+        'or trade product="NRML".'
+    )
+    assert len(result.trades) > 0
+    assert clock(result.trades["entry_time"]) == clock(result.trades["exit_time"])
+    assert told(caught, EntryWindowWarning) == [line]
+    assert line in result.warnings
+
+
+def test_a_delay_that_takes_every_fill_past_entry_until_is_said_by_the_count_of_orders():
+    # Held one bar, the entry decided at the 10:15 close would fill at the 11:15 close,
+    # after entry_until 10:30, so no order is placed; the run's count of orders outside the
+    # window says so, and no line about holding is added.
+    result, caught = run(BuyWhenFlat, "1h", "MIS", delay_entries=1, entry_until="10:30")
+
+    assert len(result.trades) == 0
+    assert told(caught, EntryWindowWarning) == []
+    assert any(line.startswith("35 of 35 orders were outside") for line in result.warnings)
+
+
 @pytest.mark.parametrize(
     ("interval", "product", "settings"),
     [
@@ -269,8 +301,17 @@ def test_a_square_off_before_every_bar_close_in_the_window_is_warned_once():
         ("4h", "MIS", {}),
         ("6h", "NRML", {}),
         ("1h", "MIS", {"square_off": "10:16"}),
+        ("1h", "MIS", {"delay_entries": 1}),
+        ("1h", "MIS", {"delay_entries": 1, "square_off": "11:16"}),
     ],
-    ids=["hourly", "four-hourly", "not MIS", "square-off after the first bar close"],
+    ids=[
+        "hourly",
+        "four-hourly",
+        "not MIS",
+        "square-off after the first bar close",
+        "a delay that fills before the square-off",
+        "a delay whose first fill is before the square-off",
+    ],
 )
 def test_a_run_with_a_bar_to_enter_on_is_not_warned(interval, product, settings):
     result, caught = run(BuyWhenFlat, interval, product, **settings)

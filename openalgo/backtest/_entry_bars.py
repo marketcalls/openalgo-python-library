@@ -19,6 +19,13 @@ inside the window leaves no bar from which a position can be held: each trade is
 trip of no length that pays its charges (`NO_HOLD`). A close that ends its session fills at
 the next session's open, before that session's square-off, so it is never judged so.
 
+Under `delay_entries` (review round 2 of unit N5e, finding 3) an entry decided at a bar close
+waits for that many more bar closes (the kernel's `engine::delay`): it fills at the close
+it waits for, which the kernel judges again against the window (the fill bar's open) and
+refuses when it is the session's close or later (`delay_past_close`). So the square-off is
+judged at that close. A run whose every entry is refused so is not judged: the run's
+count of the orders it did not place, by reason, already says so.
+
 When either holds in every session of the run, the run says so once (`no_entry_bar` gives
 the line, `announce_no_entry_bar` issues it as an `EntryWindowWarning`), naming the
 interval, the window and why. A timer (`self.at`, `self.every`) decides at its own time,
@@ -45,7 +52,7 @@ from ._calendar_convert import to_day, to_seconds
 from ._intraday_assumptions import TIMES, intraday_times
 from ._layout import NANOS_PER_SECOND, parse_interval
 from ._market import PACKAGE_DIR
-from ._messages import spoken_list
+from ._messages import counted, spoken_list
 from ._products import CNC, MIS, NRML
 from ._run_plan import RunPlan
 from ._series import ist_time
@@ -89,13 +96,30 @@ class _Grid:
         return dataclasses.replace(self, **kept)
 
     def can_enter(self) -> np.ndarray:
-        """Per bar: an entry decided at its close is placed."""
+        """Per bar: an entry decided at its close passes the window's check at submission
+        (and is placed, when it is not held)."""
         return (self.entry_from <= self.closes) & (self.closes < self.entry_until)
 
-    def can_hold(self) -> np.ndarray:
-        """Per bar: an entry decided at its close is placed and fills before the
-        square-off (module docstring)."""
-        return self.can_enter() & ((self.closes < self.square_off) | self.ends_session)
+    def fills(self, delay: int) -> tuple[np.ndarray, np.ndarray]:
+        """Per bar, for an entry decided at its close and held for `delay` bars (module
+        docstring): (it is placed, it is placed and fills before the square-off)."""
+        if not delay:
+            placed = self.can_enter()
+            return placed, placed & ((self.closes < self.square_off) | self.ends_session)
+        # The bar whose close an entry waits for, and whether the run has it.
+        waited = np.arange(len(self.closes)) + delay
+        in_run = waited < len(self.closes)
+        waited = np.where(in_run, waited, 0)
+        fill_at = self.closes[waited]
+        placed = (
+            self.can_enter()
+            & in_run
+            & (self.session[waited] == self.session)
+            & ~self.ends_session[waited]
+            & (self.entry_from[waited] <= fill_at)
+            & (fill_at < self.entry_until[waited])
+        )
+        return placed, placed & (fill_at < self.square_off[waited])
 
 
 def _clock_ns(clock: str, what: str) -> int:
@@ -159,13 +183,20 @@ def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
     session alone settles almost every run that can (module docstring)."""
     if plan.product != MIS:
         return None
+    delay = plan.delay_entries
     opening = _grid_of(calendar, plan, plan.start, plan.start)
-    if opening is not None and opening.can_hold().any():
+    if opening is not None and opening.fills(delay)[1].any():
         return None
     whole = _grid_of(calendar, plan, plan.start, plan.end)
-    if whole is None or whole.can_hold().any():
+    if whole is None:
         return None
-    return (NO_HOLD if whole.can_enter().any() else NO_ENTRY), whole.first_session()
+    placed, held = whole.fills(delay)
+    if held.any():
+        return None
+    if placed.any():
+        return NO_HOLD, whole.first_session()
+    # Bars close inside the window but the delay refuses every fill (module docstring).
+    return None if whole.can_enter().any() else (NO_ENTRY, whole.first_session())
 
 
 def _closes_named(grid: _Grid) -> str:
@@ -183,11 +214,12 @@ def _closes_named(grid: _Grid) -> str:
 def no_entry_bar(plan: RunPlan, calendar: Any) -> str | None:
     """The line of an MIS run of `plan` on `calendar` (a `Calendar`) in which no bar of the
     strategy's interval closes inside the entry window in any session (`NO_ENTRY`), or every
-    one that does is at or after the square-off (`NO_HOLD`); None when the run is not MIS,
-    has no session, or has a bar to enter on and hold from (module docstring). For example
-    "No MIS entry can be placed: no 6h bar closes inside the MIS entry window, 09:15 to
-    15:00 (entry_from to entry_until), in any session of the run. ...". Timers are not
-    judged here (`entry_bar_warnings`)."""
+    one that does is at or after the square-off (`NO_HOLD`; under `delay_entries`, every
+    entry placed fills at or after it); None when the run is not MIS, has no session, has a
+    bar to enter on and hold from, or refuses every entry for its delay (module docstring).
+    For example "No MIS entry can be placed: no 6h bar closes inside the MIS entry window,
+    09:15 to 15:00 (entry_from to entry_until), in any session of the run. ...". Timers are
+    not judged here (`entry_bar_warnings`)."""
     judged = _judged(calendar, plan)
     if judged is None:
         return None
@@ -205,6 +237,8 @@ def no_entry_bar(plan: RunPlan, calendar: Any) -> str | None:
             "up to before entry_until. Use a shorter interval, give entry_from and entry_until "
             f'a window that holds a bar close, or trade product="{overnight}".'
         )
+    if plan.delay_entries:
+        return _delayed_no_hold(plan, window, stated["square_off"], closes, overnight)
     return (
         f"{NO_HOLD}: every {plan.interval} bar close inside the MIS entry window, {window}, is "
         f"at or after square_off {stated['square_off']}, in every session of the run. The "
@@ -213,6 +247,23 @@ def no_entry_bar(plan: RunPlan, calendar: Any) -> str | None:
         "every trade is a round trip of no length that pays its charges. Give square_off a "
         "time after a bar close inside the window, use a shorter interval, or trade "
         f'product="{overnight}".'
+    )
+
+
+def _delayed_no_hold(
+    plan: RunPlan, window: str, square_off: str, closes: str, overnight: str
+) -> str:
+    """The `NO_HOLD` line of a run whose entries are held for `delay_entries` bars (module
+    docstring); `window`, `closes` and `overnight` as `no_entry_bar` words them."""
+    waits = counted(plan.delay_entries, "more bar has", "more bars have")
+    return (
+        f"{NO_HOLD}: with delay_entries={plan.delay_entries}, every MIS entry decided at a "
+        f"{plan.interval} bar close inside the MIS entry window, {window}, fills at or after "
+        f"square_off {square_off} or is not placed, in every session of the run. The strategy "
+        f"decides at the close of each of its bars ({closes}), and delay_entries holds each "
+        f"entry until {waits} closed, so each MIS entry is squared off as it fills: every "
+        "trade is a round trip of no length that pays its charges. Give square_off a later "
+        f'time, lower delay_entries, use a shorter interval, or trade product="{overnight}".'
     )
 
 
