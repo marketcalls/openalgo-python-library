@@ -139,6 +139,12 @@ def process_id(result: bt.Result) -> float:
     return float(os.getpid())
 
 
+def blas_threads(result: bt.Result) -> float:
+    """An objective that says the numerical library's thread count of the process that ran
+    the combination: OPENBLAS_NUM_THREADS as a number, 0 when it is not set."""
+    return float(os.environ.get("OPENBLAS_NUM_THREADS", "0"))
+
+
 __all__ = [
     "CAPITAL",
     "DAY",
@@ -147,6 +153,7 @@ __all__ = [
     "EmaCrossConditions",
     "EmaCrossIntraday",
     "at",
+    "blas_threads",
     "daily_bars",
     "final_equity",
     "minute_bars",

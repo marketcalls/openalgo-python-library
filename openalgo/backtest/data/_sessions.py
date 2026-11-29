@@ -17,7 +17,7 @@ import numpy as np
 
 from .._calendar_convert import IST, SECONDS_PER_DAY, DateLike, from_day, to_day
 from .._layout import IST_OFFSET_NANOS, NANOS_PER_SECOND
-from .._protocols import SessionCalendar
+from .._protocols import COVERAGE_LEVELS, SessionCalendar
 from ..calendar import Calendar, default_calendar
 from ..errors import ConfigError
 
@@ -28,6 +28,8 @@ ONE_DAY = dt.timedelta(days=1)
 # that crosses a year end and a 5 hour 30 minute shift across midnight stay inside.
 _PAD = dt.timedelta(days=7)
 _SPAN_UNITS = ((SECONDS_PER_DAY, "day"), (3_600, "hour"), (60, "minute"), (1, "second"))
+# The coverage of a date with no holiday list, the weekday rule alone (`Calendar.coverage`).
+_TEMPLATE_COVERAGE, _, _ = COVERAGE_LEVELS
 
 NowLike = int | dt.datetime | str | Callable[[], object] | None
 
@@ -172,6 +174,12 @@ class Sessions:
             return self.calendar.session(self.exchange, day)
         opens, closes, has = self.bounds_of_days(np.array([to_day(day)], dtype="int64"))
         return (int(opens[0]), int(closes[0])) if has[0] else None
+
+    def has_holiday_list(self, day: dt.date) -> bool:
+        """Whether the calendar's holiday data covers `day` (its coverage is not
+        "template"), so that a session on it is a trading day rather than a weekday the
+        calendar cannot vouch for."""
+        return self.native.coverage(self.exchange, day) != _TEMPLATE_COVERAGE
 
     def days(self, first: dt.date, last: dt.date) -> list[dt.date]:
         """The session dates from `first` to `last`, both inclusive."""

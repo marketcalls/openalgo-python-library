@@ -51,6 +51,7 @@ from ._conditions import drive_conditions, evaluation_path, has_conditions
 from ._context import RunContext, RunData
 from ._driver import drive
 from ._engine import build_engine, call
+from ._entry_bars import no_entry_bar
 from ._expired_contracts import expired_contracts
 from ._expiry_check import check_listed_expiries
 from ._futures import attach
@@ -118,6 +119,9 @@ class PreparedRun:
     # Each instrument's positional exit day in registration order (`_positional_exit`),
     # worked out once in `load`; None for a run prepared elsewhere, whose engine has none.
     exit_days: tuple[dt.date | None, ...] | None = None
+    # The line of an MIS run with no bar to enter on or hold from (`_entry_bars`), worked
+    # out once in `load`; a run keeps it once its strategy's `init` registered no timer.
+    no_entry: str | None = None
 
     @property
     def portable(self) -> bool:
@@ -251,6 +255,7 @@ def load(checked: CheckedRun, client: Any, args: dict[str, Any]) -> PreparedRun:
         needs=needs,
         measured=checked.measured,
         exit_days=exits.days,
+        no_entry=no_entry_bar(plan, calendar),
     )
 
 

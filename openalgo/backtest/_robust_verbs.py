@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._messages import one_strategy_only
+from .reference._store import BACKTEST, run_wording
 from .strategy import Strategy
 
 
@@ -92,7 +93,9 @@ def robustness(strategy: type[Strategy], client: Any = None, **settings: Any) ->
 
     if isinstance(strategy, list | tuple):
         raise one_strategy_only("bt.robustness")
-    return run_checks(strategy, client, **settings)
+    # The checks take the arguments of bt.backtest: their reference words give its advice.
+    with run_wording(BACKTEST):
+        return run_checks(strategy, client, **settings)
 
 
 def walk_forward(strategy: type[Strategy], client: Any = None, **settings: Any) -> Any:
@@ -131,7 +134,9 @@ def walk_forward(strategy: type[Strategy], client: Any = None, **settings: Any) 
 
     if isinstance(strategy, list | tuple):
         raise one_strategy_only("bt.walk_forward")
-    return walk(strategy, client, **settings)
+    # The folds are backtests: their reference words give the advice of bt.backtest.
+    with run_wording(BACKTEST):
+        return walk(strategy, client, **settings)
 
 
 __all__ = ["robustness", "walk_forward"]
