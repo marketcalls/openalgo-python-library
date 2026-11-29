@@ -449,6 +449,60 @@ def test_a_lone_trading_day_without_bars_is_asked_for_alone_beside_new_days(tmp_
     assert _windows(client, "api") == [("2024-06-24", "2024-06-28"), ("2024-01-10", "2024-01-10")]
 
 
+def test_a_settled_session_asked_again_beside_days_without_bars_keeps_its_cached_rows(tmp_path):
+    # Review round 2 of unit N5e, finding 2: the days without bars are asked as one range,
+    # which asks again for the settled sessions between them. A broker that has revised
+    # those candles since must not replace a part of the cached series.
+    rows = _without(_rows(JAN_1, JUNE_28), *SCATTERED)
+    later = at_ist(dt.date(2024, 7, 15), 18)
+    first = _load(_broker(rows), tmp_path, last=JUNE_28, source="api", now_ns=later)
+    revised = _broker([{**row, "volume": row["volume"] * 2} for row in rows])
+    again = _load(revised, tmp_path, last=JUNE_28, source="api", now_ns=later)
+    assert _windows(revised, "api")
+    assert again.bars["volume"].tolist() == first.bars["volume"].tolist()
+
+
+#: Trading days of 2024 the broker has no bars for: two lone days and a stretch longer than
+#: one of its 60-day windows. It has bars for every other weekday from 01-01 to 07-10.
+NO_BARS = (
+    dt.date(2024, 3, 5),
+    dt.date(2024, 3, 12),
+    *days_between(dt.date(2024, 3, 20), dt.date(2024, 6, 5)),
+)
+MARCH_1 = dt.date(2024, 3, 1)
+JULY_10 = dt.date(2024, 7, 10)
+AUGUST_5 = at_ist(dt.date(2024, 8, 5), 18)
+
+
+def _first_bar_day(result):
+    return ist_date_of(int(result.bars["ts_open"].iloc[0]) // NS)
+
+
+def test_older_sessions_asked_beside_a_stretch_without_bars_are_loaded(tmp_path):
+    # Review round 2 of unit N5e, finding 1: January and February, never fetched, were asked
+    # in one range with the days without bars, and the stretch's empty window ended the walk
+    # as if the broker's history started after it, although the cache holds older rows.
+    client = _broker(_without(_rows(JAN_1, JULY_10), *NO_BARS))
+    _load(client, tmp_path, first=MARCH_1, last=JULY_10, source="api", now_ns=AUGUST_5)
+    result = _load(client, tmp_path, last=JULY_10, source="api", now_ns=AUGUST_5)
+    assert _first_bar_day(result) == JAN_1
+    assert (result.meta.fetch.stopped, result.meta.short_history) == (None, False)
+    assert not any(line.startswith("Short history") for line in result.meta.warnings)
+
+
+def test_the_walk_stops_at_an_empty_window_older_than_every_cached_row(tmp_path):
+    # The broker's history starts on 2024-01-01: the window of 2023-10-10 to 2023-12-08 holds
+    # sessions, no bars, and nothing the cache holds is as old.
+    client = _broker(_without(_rows(JAN_1, JULY_10), *NO_BARS))
+    _load(client, tmp_path, first=MARCH_1, last=JULY_10, source="api", now_ns=AUGUST_5)
+    client.calls.clear()
+    first = dt.date(2023, 10, 2)
+    result = _load(client, tmp_path, first=first, last=JULY_10, source="api", now_ns=AUGUST_5)
+    assert _windows(client, "api")[-1] == ("2023-10-10", "2023-12-08")
+    assert result.meta.fetch.stopped.startswith("the broker returned no bars for 2023-10-10")
+    assert (_first_bar_day(result), result.meta.short_history) == (JAN_1, True)
+
+
 @pytest.mark.parametrize("clock", [(9, 16), (11, 0), (15, 0), (21, 29)])
 def test_todays_session_before_it_settles_is_not_named_without_bars(tmp_path, clock):
     # Review round 1 of unit N5e, finding 4: the broker has no bars of 2024-01-10 yet

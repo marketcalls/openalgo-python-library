@@ -29,7 +29,15 @@ Asked for again on every load, the scattered no-trade days of an illiquid instru
 far out-of-the-money option, say) would cost one request each, every load. So a load
 asks for its unsettled sessions as one range from the first to the last of them when
 that takes fewer requests than their runs (`ranges_to_ask`, finding 2): at most the
-source's windows of their span.
+source's windows of their span. Two rules keep that range from changing what a load
+returns (review round 2 of unit N5e, findings 1 and 2):
+
+- The settled sessions between the runs are asked for again, but only the runs' rows are
+  stored, so a settled session keeps its cached rows even where the broker has revised
+  its candles since (after a split, say).
+- An empty window inside the range is not taken for the start of the broker's history
+  when the cache holds rows as old (`HistoryFetcher.collect`), so the older sessions of
+  the range are still asked for.
 """
 
 from __future__ import annotations
@@ -133,8 +141,9 @@ def ranges_to_ask(runs: Sequence[DateRange], window_days: int) -> list[DateRange
     unsettled sessions `runs` (oldest first) and the longest range one request asks for,
     `window_days`: the runs, or the one range from the first run's first day to the last
     run's last day when that takes fewer requests (module docstring). The sessions
-    between the runs are then fetched again; where the source answers nothing for one,
-    the cache keeps what it had (`RawCache.write`)."""
+    between the runs are then fetched again, and the load stores the rows of the runs
+    alone (`RawCache.write` ignores rows outside the ranges it is given), so those
+    sessions keep their cached rows."""
     span = [(runs[0][0], runs[-1][1])] if runs else []
     return span if _requests(span, window_days) < _requests(runs, window_days) else list(runs)
 
@@ -144,17 +153,26 @@ def _requests(ranges: Sequence[DateRange], window_days: int) -> int:
     return sum(len(plan_chunks(first, last, window_days)) for first, last in ranges)
 
 
+def runs_of(days: Sequence[dt.date], among: Sequence[dt.date]) -> list[DateRange]:
+    """`days` (in date order, each among `among`, the load's session dates in order) as
+    the inclusive (first, last) ranges of days that follow each other in `among`."""
+    position = {day: index for index, day in enumerate(among)}
+    runs: list[DateRange] = []
+    for day in days:
+        if runs and position[day] == position[runs[-1][1]] + 1:
+            runs[-1] = (runs[-1][0], day)
+        else:
+            runs.append((day, day))
+    return runs
+
+
 def _runs(days: list[dt.date], sessions: list[dt.date]) -> list[str]:
     """`days` as runs of sessions that follow each other in `sessions`: "2024-01-10",
     "2024-01-12 to 2024-01-15"."""
-    position = {day: index for index, day in enumerate(sessions)}
-    runs: list[list[dt.date]] = []
-    for day in days:
-        if runs and position[day] == position[runs[-1][-1]] + 1:
-            runs[-1].append(day)
-        else:
-            runs.append([day])
-    return [f"{run[0]}" if len(run) == 1 else f"{run[0]} to {run[-1]}" for run in runs]
+    return [
+        f"{first}" if first == last else f"{first} to {last}"
+        for first, last in runs_of(days, sessions)
+    ]
 
 
 def missing_days_warning(tag: str, missing: list[dt.date], sessions: list[dt.date]) -> str | None:
@@ -184,4 +202,5 @@ __all__ = [
     "missing_days_warning",
     "ranges_to_ask",
     "record_empty_answers",
+    "runs_of",
 ]

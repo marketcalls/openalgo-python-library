@@ -266,9 +266,12 @@ class OpenAlgoProvider:
         source: str,
         sessions: Sessions,
         now_ns: int,
+        oldest_held: dt.date | None = None,
     ) -> tuple[np.ndarray, FetchReport]:
         """The raw rows of the inclusive IST date `ranges` from `source` ("db" or
-        "api"), with a report of the fetch (see `HistoryFetcher.collect`).
+        "api"), with a report of the fetch (see `HistoryFetcher.collect`, which says how
+        `oldest_held`, the oldest IST date the cache holds rows for, keeps a broker's walk
+        going).
 
         Raises ServerError when a request fails or is rate limited beyond the retries,
         and DataError for rows it cannot read.
@@ -280,8 +283,9 @@ class OpenAlgoProvider:
             closes = (sessions.session(day)[1] for day in sessions.days(first, last))
             return sum(1 for close_ns in closes if close_ns <= now_ns)
 
+        spacing = self._spacing(source)
         return self.fetcher.collect(
-            series, ranges, source, window_days, self._spacing(source), completed_sessions
+            series, ranges, source, window_days, spacing, completed_sessions, oldest_held
         )
 
     def window_days(self, source: str, interval: str) -> int:

@@ -361,17 +361,21 @@ class HistoryFetcher:
         window_days: int,
         spacing_seconds: float,
         completed_sessions: Callable[[dt.date, dt.date], int],
+        oldest_held: dt.date | None = None,
     ) -> tuple[np.ndarray, FetchReport]:
         """Fetch the inclusive IST date `ranges` window by window.
 
         Historify ("db") is read oldest first, every window. A broker ("api") is
         read newest first and the walk stops at the first window of the oldest range
         that holds nothing although `completed_sessions(first, last)` says a session
-        has closed in it: that is where the broker's history ends. A window without
-        such a session (a weekend, a holiday, today before the close) never ends the
-        walk, and neither does one in a later range: sessions the cache has settled
-        lie before it, so it is a gap (a holiday the calendar does not know), not the
-        start of the broker's history.
+        has closed in it, and that ends before `oldest_held`, the oldest IST date the
+        caller already holds rows for (None when it holds none): that is where the
+        broker's history ends. A window without such a session (a weekend, a holiday,
+        today before the close) never ends the walk, and neither does one in a later
+        range (sessions the cache has settled lie before it) or one that ends on or
+        after `oldest_held`: rows as old are known, so it is a gap (a holiday the
+        calendar does not know, days without trades), not the start of the broker's
+        history (review round 2 of unit N5e, finding 1).
 
         Returns (rows sorted by timestamp, FetchReport). Raises ServerError when any
         window fails: a failure is never taken for the end of history.
@@ -389,7 +393,9 @@ class HistoryFetcher:
             report.answered.append((window[0].isoformat(), window[1].isoformat()))
             if len(records):
                 parts.append(records)
-            elif source == "api" and number == 0 and completed_sessions(*window):
+                continue
+            older_known = oldest_held is not None and oldest_held <= window[1]
+            if source == "api" and number == 0 and not older_known and completed_sessions(*window):
                 report.stopped = (
                     f"the broker returned no bars for {window[0]} to {window[1]}, so the "
                     f"history is taken to start after {window[1]}; nothing older was asked for"
