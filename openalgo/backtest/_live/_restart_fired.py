@@ -5,7 +5,7 @@ split from `_restart_books` so each module keeps one job.
 A stop GTT that fires while the process is down is a normal event: its child sells the
 leg's units at the broker, and the restart finds the leg fallen by them. The start's read
 of the GTT book (made by the order worker's GTT follower during the start's book reads, its
-findings posted with them: `_restart_books.StartBooks.deferred`) shows each GTT of the
+findings posted with them: `_restart_reads.StartBooks.deferred`) shows each GTT of the
 saved state that fired or went from the book (an `IN_FLIGHT` finding, `fired_seqs`): a fall
 of the leg toward a GTT's move, by at most its units on its side (`fired_moves`), is the
 GTT firing, and the leg resumes (`fired_verdict`). The GTT follower then decides it as it

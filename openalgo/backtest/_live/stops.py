@@ -11,9 +11,10 @@ runs, on the loop's thread, the rules about the broker's behaviour in time:
 - **Confirmation and unprotected windows** (4.2): a leg's stop is confirmed once accepted
   and heard working (`_stops_orders`); a guarded leg whose position holds more units
   than its confirmed stop covers is unprotected, in windows with their reason
-  (`_stops_cover`). A stop accepted and not confirmed within `UNPROTECTED_EXIT_AFTER_S`
-  exits the leg (`_stops_deadline`). A stop whose cancel was sent covers nothing: the
-  cancel may be in effect at the broker.
+  (`_stops_cover`; a stop GTT no line calls confirmed covers nothing there, though it
+  keeps a second stop from being placed, `_stops_gtt.gtt_untold`). A stop accepted and
+  not confirmed within `UNPROTECTED_EXIT_AFTER_S` exits the leg (`_stops_deadline`). A
+  stop whose cancel was sent covers nothing: the cancel may be in effect at the broker.
 - **Alerts** (`_stops_alerts`): an ERROR alert at once for a stop, an exit or a
   protective modify held back (OpenAlgo silent, an order of the instrument unresolved)
   and for an add whose answer was lost on a guarded leg (its units may be filled and
@@ -28,8 +29,8 @@ runs, on the loop's thread, the rules about the broker's behaviour in time:
   (`_stops_held_day`, 2.4.0 item P3-3).
 
 The loop calls the hooks as it takes each message, `duties` in its step D, and `review`
-after the commands are handed over (E), so a window opens at the receive time of the
-news that left units uncovered. Nothing is done once the mode guard has locked: nothing
+(`_stops_review`) after the commands are handed over (E), so a window opens at the receive
+time of the news that left units uncovered. Nothing is done once the mode guard has locked: nothing
 can be sent. Once the close has printed its last lines no price is taken and no duty
 runs, and a word that ends a leg's stop, and the cut of a stop and its refusal, are
 noted for the result (`after`, 3.3 step 5).
@@ -47,21 +48,21 @@ from ._group_rules import and_join
 from ._gtt_types import GttRequest
 from ._order_answers import Outcome
 from ._order_book import Resolution, Resolved
-from ._session_rearm import market_closed, rearm_daily, rearm_guarded
 from ._session_trader import Trader
 from ._stops_after import AfterLines
-from ._stops_alerts import held_back, instrument_held_by, stop_moved, unbound_add
+from ._stops_alerts import held_back, stop_moved, unbound_add
 from ._stops_bare import BareLegs
 from ._stops_cancels import CancelRetries
-from ._stops_cover import MARKET_CLOSED, Windows, gtt_held_back, reason_of, warn_once
+from ._stops_cover import Windows
 from ._stops_deadline import UNPROTECTED, UNPROTECTED_EXIT_AFTER_S, Deadlines
-from ._stops_gtt import gtt_cover, gtt_guarded, stop_gtt
+from ._stops_gtt import gtt_cover, stop_gtt
 from ._stops_held import HeldWords
 from ._stops_held_day import DayHolds
 from ._stops_kernel import cancelling, push_price
 from ._stops_orders import LegOrders, Sent
 from ._stops_price import PriceRule
 from ._stops_protect import Protection
+from ._stops_review import review_leg
 from ._stops_silent import SilentServer
 from ._types import LOGGER_NAME, AlertKind, OrderIntent, OrderStatus, OrderUpdate, Purpose
 from ._venue_requests import (
@@ -270,55 +271,11 @@ class StopsSupervisor:
             )
 
     def review(self, now_ns: int) -> None:
-        """After the commands are handed over: each leg's unprotected window."""
+        """After the commands are handed over: each leg's unprotected window
+        (`_stops_review`)."""
         for trader in self._session.traders:
-            leg = self.leg(trader)
             span = self._changed.pop(trader.name, (now_ns, now_ns))
-            units = round(abs(trader.open_units()))
-            # An entry the order book cannot tell apart: its units count whatever the rules.
-            unsure = abs(leg.ambiguous_entry_units())
-            key = (trader.name, trader.symbol, trader.exchange)
-            held_back = gtt_held_back(trader, self._session.reconcile.guard.guards(trader.name))
-            guarded = (
-                leg.guarded
-                or (stop_gtt(trader) and gtt_guarded(trader))
-                # Held back by the exit guard, or a rearm_daily leg's day stop not placed yet.
-                or held_back
-                or rearm_guarded(trader)
-            )
-            if units == 0 and not leg.unbound_add_units and not unsure:
-                leg.flat()
-            elif not guarded and not unsure:
-                warn_once(self._session, self._unguarded, trader, units, held_back=False)
-            else:
-                if held_back:
-                    warn_once(self._session, self._unguarded, trader, units, held_back=True)
-                uncovered = units + leg.unbound_add_units + unsure - self.covered(trader)
-                stop = leg.orders.get(leg.stop) if leg.stop is not None else None
-                held = stop is not None and self.held.held_cancel(trader, stop.kernel_order)
-                retries = self._session.exits.owns(trader.name)
-                reason = reason_of(
-                    leg,
-                    held_cancel=held,
-                    retries=retries,
-                    held_by_other=instrument_held_by(self._session, self, trader) is not None,
-                    closing_rejected=self._session.margin.unprotected_reason(trader),
-                    gtt_asked=stop_gtt(trader) and gtt_guarded(trader),
-                    gtt_held=held_back,
-                )
-                # A rearm_daily leg has no day stop while the market is closed (`_session_rearm`).
-                if rearm_daily(trader) and market_closed(trader, now_ns):
-                    reason = MARKET_CLOSED
-                opened = self.windows.note(key, uncovered, reason, span)
-                if opened is not None:
-                    self._session.event(
-                        "unprotected",
-                        strategy=trader.name,
-                        units=opened.units,
-                        reason=opened.reason,
-                    )
-                continue
-            self.windows.note(key, 0, "", span)
+            review_leg(self, self._session, trader, span, now_ns, self._unguarded)
         self.day.review(now_ns)
 
     # ----- what the alerts and the close read -------------------------------------------

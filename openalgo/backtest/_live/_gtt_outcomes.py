@@ -2,8 +2,11 @@
 module keeps one job (20-positional-live 3.2, 3.3; the lead's ruling N3a-2): each finding
 a typed outcome (`_gtt_types.GttOutcome`, as `inbox.GttNews`), the journal noted first.
 Triggered (its child found), its child missed (the position's move applied at the trade
-book's price, or at the GTT's limit flagged `price_unverified`, and `missed_day` when it
-fired on a trading day no session ran, 20-positional-live 4.3), ended outside the session,
+book's price, or at the limit of the terms it fired on flagged `price_unverified`, and
+`missed_day` when it fired on a trading day no session ran, 20-positional-live 4.3; the
+limit the GTT book's triggered row shows, or, with no row read, that of the journal's
+terms, named beside the other limit the broker may have held: `either_limit`), ended
+outside the session,
 expired or rejected, and a mismatch the engine never guesses through stop the following
 of the GTT; the follower posts the others (in flight, resting again, other terms) and
 follows on. The orders already taken (the session's own, or another GTT's child) are never
@@ -31,8 +34,9 @@ from typing import Any
 
 from .._series import ist_time
 from ..calendar import default_calendar
+from ._gtt_book import GttRow
 from ._gtt_child import missed_price
-from ._gtt_followed import Followed, outcome_of
+from ._gtt_followed import Followed, outcome_of, went_modifying
 from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED, GttEvent
 from ._gtt_units import UNTOLD, LegUnits, References, UnitsSign, went
 from ._journal_gtt_rows import GttState, GttTerms
@@ -42,6 +46,9 @@ from .inbox import GttNews, Message
 from .journal import Journal
 
 logger = logging.getLogger(LOGGER_NAME)
+
+#: Half a paisa: two limits closer than it are the same price.
+_PAISA = 0.005
 
 
 class GttOutcomes:
@@ -77,25 +84,38 @@ class GttOutcomes:
         self.post(followed, GttEvent.TRIGGERED, order_id=child)
 
     def missed(
-        self, followed: Followed, terms: GttTerms, tradebook: Mapping[str, Any] | None
+        self,
+        followed: Followed,
+        terms: GttTerms,
+        tradebook: Mapping[str, Any] | None,
+        fired: GttRow | None = None,
     ) -> None:
         """`followed`'s GTT fired on `terms` with its child missed: their units at the
         price of `tradebook`'s trades (the trade book's answer, None when not read), or at
-        their limit flagged `price_unverified`, and `missed_day` too when a trading day of
-        its exchange lies between its last resting read's day and today: it fired on a day
-        no session ran, whose trades today's trade book does not hold (20-positional-live
-        4.3); the journal notes it fired."""
+        a limit flagged `price_unverified`, and `missed_day` too when a trading day of its
+        exchange lies between its last resting read's day and today: it fired on a day no
+        session ran, whose trades today's trade book does not hold (20-positional-live
+        4.3); the journal notes it fired. The limit is the one the book's triggered row
+        `fired` shows (None: no row read; the review of unit N5d, round 4), else that of
+        `terms`, and then the outcome's message names the limit of other terms the broker
+        may have held when they differ (`_either_limit`)."""
         gtt = followed.gtt
         price = missed_price(gtt, terms, tradebook, self.taken)
         flags: tuple[str, ...] = () if price is not None else (PRICE_UNVERIFIED,)
         if price is None and self._missed_days(followed):
             flags += (MISSED_DAY,)
-        price = terms.limit_price if price is None else price
+        message = ""
+        if price is None and fired is not None and fired.limit > 0:
+            price = fired.limit
+        elif price is None:
+            price, message = terms.limit_price, self._either_limit(followed, terms)
         note = f"fired, its child missed: {terms.quantity} units at {price:.2f}"
         self._journal.set_gtt_state(gtt.seq, GttState.FIRED, note=note)
         self._stop(gtt.seq)
         units = terms.quantity
-        self.post(followed, GttEvent.CHILD_MISSED, units=units, price=price, flags=flags)
+        self.post(
+            followed, GttEvent.CHILD_MISSED, units=units, price=price, flags=flags, message=message
+        )
 
     def unresolved(self, followed: Followed, words: str, candidates: tuple[str, ...] = ()) -> None:
         """A GTT whose fate the engine cannot tell: a MISMATCH posted, never a guess; the
@@ -117,15 +137,15 @@ class GttOutcomes:
         *,
         waited_out: bool,
         trades: Callable[[], Mapping[str, Any] | None],
-        triggered: bool = False,
+        fired: GttRow | None = None,
     ) -> None:
         """`followed`'s GTT is gone with no child found: `found` is what its leg's units
         say against its reference, `waited_out` whether the wait for the leg to settle is
-        over, `trades()` reads the trade book, and `triggered` is True when the book's row
-        says it fired (module docstring)."""
+        over, `trades()` reads the trade book, and `fired` is the book's row of it when the
+        row says it fired (None for none; module docstring)."""
         if found.sign is UnitsSign.FIRED:
-            self.missed(followed, found.terms or followed.gtt.terms, trades())
-        elif found.sign is UnitsSign.UNCHANGED and triggered:
+            self.missed(followed, found.terms or followed.gtt.terms, trades(), fired)
+        elif found.sign is UnitsSign.UNCHANGED and fired is not None:
             words = (
                 "the GTT book shows it triggered, yet no child of it was found and the "
                 "position is unchanged: its child may work unlisted, so it is not taken as "
@@ -139,6 +159,24 @@ class GttOutcomes:
             self.unresolved(followed, went(found))
         elif found.sign is UnitsSign.NO_REFERENCE or waited_out:
             self.unresolved(followed, f"{UNTOLD[found.sign]}: whether it fired cannot be told")
+
+    def _either_limit(self, followed: Followed, terms: GttTerms) -> str:
+        """The words of a missed child priced at the limit of `terms` while the broker may
+        have held other terms for `followed`'s GTT (module docstring): their limit when the
+        follower holds them (`Followed.also`: a modify that could not be told, or one a
+        restart handed for it), else that a modify was under way when it went, by the
+        journal (`went_modifying`); "" when the broker may hold no other terms. Raises
+        JournalError when the journal cannot be read."""
+        known = either_limit(followed, terms)
+        if known or followed.also is not None:
+            return known
+        states = [state for state, _, _ in self._journal.gtt_states(followed.gtt.seq)]
+        if not went_modifying(states):
+            return ""
+        return (
+            "a modify of it was under way when it fired, so the broker may have held the "
+            "modify's terms: either limit may be the price"
+        )
 
     def _missed_days(self, followed: Followed) -> tuple[dt.date, ...]:
         """The trading days of `followed`'s GTT's exchange after its last resting read's
@@ -159,4 +197,18 @@ class GttOutcomes:
         return self._journal.gtt_of_child(order_id) is not None
 
 
-__all__ = ["GttOutcomes"]
+def either_limit(followed: Followed, terms: GttTerms) -> str:
+    """The words of a missed child priced at the limit of `terms` while the broker may have
+    held other terms for `followed`'s GTT whose limit differs (`Followed.also`: a modify
+    under way when it fired, or one that could not be told), or "" when it may hold none."""
+    others = [t for t in (followed.gtt.terms, followed.also) if t is not None and t != terms]
+    limits = [t.limit_price for t in others if abs(t.limit_price - terms.limit_price) >= _PAISA]
+    if not limits:
+        return ""
+    return (
+        f"the broker may have held its other terms when it fired, whose limit is "
+        f"{limits[0]:.2f}: either limit may be the price"
+    )
+
+
+__all__ = ["GttOutcomes", "either_limit"]

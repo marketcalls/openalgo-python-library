@@ -33,7 +33,11 @@ by hand while no session runs (`sold_by_hand`: 10 seconds after the crash, or at
 day's start, its trades not in the trade book the session reads, so nothing explains the
 fall), the price then rising `RISE_AFTER_SALE` points from a minute after the start, which
 trails a stop, moves it to breakeven and reaches a target: none of them may send a GTT or
-an order for units the account no longer holds.
+an order for units the account no longer holds. A crash point at a GTT's place or modify
+(`FIRE_POINTS`) is continued too with the price fallen `FALL_WHILE_DOWN` points from the
+crash on, through the leg's stop, so a stop GTT the call left at the broker fires and its
+child fills while no session runs (`continue_fired_same_day`, `continue_fired_next_day`;
+the review of unit N5d, round 4, finding 1).
 
 **The invariants** (`check`), over the fake's books and the continuation's outcome:
 never two stop GTTs of one leg active at once; never a GTT placed or modified for more
@@ -48,8 +52,9 @@ nothing done outside the session no reconciliation lock stands while they are eq
 lock of a GTT whose fate is unknown while every GTT of the strategy rests followed); every
 order working and GTT resting at the broker is followed by the session (the journal's open
 orders and GTTs) or named in its lines; and the leg is protected at the end
-(`crash_sweep_protect`: one stop at the broker for the units held, and no line or alert
-calling a stop confirmed that the broker does not hold; the session invariant "protected"
+(`crash_sweep_protect`: one stop at the broker for the units held, no line or alert
+calling a stop confirmed that the broker does not hold, and the time a leg held units with
+none counted in the result's unprotected windows; the session invariant "protected"
 is waived for the crashed run only, whose windows end with the process). A start refused
 is a finding too, unless the scenario's crash point makes the refusal the design's
 (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and `FLAT_REFUSAL` when its
@@ -76,7 +81,11 @@ from typing import Any
 
 import pytest
 from carry_samples import DAY1, DAY2, FUTURE, FUTURE_LOT, journal_of, list_future, on, to_day
-from crash_sweep_protect import no_stop_falsely_confirmed, one_stop_for_the_units
+from crash_sweep_protect import (
+    no_stop_falsely_confirmed,
+    one_stop_for_the_units,
+    unprotected_counted,
+)
 from daily_samples import daily_world
 from fake_openalgo import rest as rest_module
 from positional_samples import gtt_world
@@ -111,6 +120,7 @@ JOURNAL_WRITES = (
     "set_gtt_state",
     "set_gtt_terms",
     "bind_gtt_child",
+    "fire_unanswered",
     "set_stop",
     "clear_stop",
     "record_version",
@@ -160,6 +170,15 @@ SETTLED = "with no day-close record is closed at the broker"
 LOCK_ALERTS = ("alert error: ", "alert reconcile_mismatch: ")
 #: How long each continuation runs, seconds, and the wait before a same-day restart.
 SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
+#: How far the price falls below the leg's base (points) from the crash on in a fire's
+#: continuation (`continue_fired_same_day`): through every stop of the scenarios, 3 points
+#: below the entry, or a trail's 3 points below the 4-point rise.
+FALL_WHILE_DOWN = 4.0
+#: The crash points a fire's continuations follow too (module docstring): the calls that
+#: place or modify a GTT, before they reach the fake and after it acted.
+FIRE_POINTS = frozenset(
+    f"{when} {call}" for when in ("before", "after") for call in ("placegttorder", "modifygttorder")
+)
 #: After a crash, when a sale by hand is made (seconds; before the restart), and how far the
 #: price rises (points) a minute after the continuation starts (module docstring).
 SOLD_AFTER_S, RISE_AFTER_SALE, RISE_AFTER_S = 10, 4.0, 60
@@ -342,10 +361,12 @@ class CrashPoints:
 @dataclasses.dataclass
 class GttCalls:
     """Each GTT place and modify the fake took: (action, units, the leg's units at the
-    broker then), and its spy on the routes."""
+    broker then), the child's limit each asked for (rupees, `limits`), and its spy on the
+    routes."""
 
     leg: Leg
     taken: list[tuple[str, int, int]] = dataclasses.field(default_factory=list)
+    limits: list[float] = dataclasses.field(default_factory=list)
 
     def install(self, monkeypatch: Any) -> None:
         """Spy on the fake's GTT place and modify routes."""
@@ -361,6 +382,7 @@ class GttCalls:
                             _held(venue, self.leg),
                         )
                     )
+                    self.limits.append(float(payload.get("price", 0.0)))
                 return _route(venue, payload)
 
             monkeypatch.setitem(rest_module.ROUTES, endpoint, spied)
@@ -525,6 +547,33 @@ def continue_same_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
     return _run(sweep)
 
 
+def fall_while_down(sweep: Sweep, points: float = FALL_WHILE_DOWN) -> None:
+    """From now on the leg's price stands `points` below its base: SBIN's script price, or
+    the future's traded price, which the fake's GTTs fire on while no session runs."""
+    world, leg = sweep.world, sweep.leg
+    now, price = world.fake.clock.now(), leg.base - points
+    if leg is CNC:
+        before = world.script.price
+        world.script.price = lambda now_ns: price if now_ns >= now else before(now_ns)
+    else:
+        moved = world.future_price
+        world.future_price = lambda now_ns: price if now_ns >= now else moved(now_ns)
+
+
+def continue_fired_same_day(sweep: Sweep) -> Any:
+    """`continue_same_day` with the price fallen `FALL_WHILE_DOWN` points from the crash
+    on: a stop GTT at the broker fires and its child fills while no session runs."""
+    fall_while_down(sweep)
+    return continue_same_day(sweep)
+
+
+def continue_fired_next_day(sweep: Sweep) -> Any:
+    """`continue_next_day` with the price fallen as `continue_fired_same_day` says until the
+    day's end: the next day's start finds what fired while no session ran."""
+    fall_while_down(sweep)
+    return continue_next_day(sweep)
+
+
 def continue_sold_by_hand(sweep: Sweep) -> Any:
     """`continue_same_day` with the leg sold by hand while no session runs."""
     return continue_same_day(sweep, sold_by_hand=True)
@@ -643,7 +692,9 @@ def check(
     broken += _exits_explained(sweep, outcome)
     broken += _locks_and_units(sweep, outcome, alerted)
     broken += _followed(sweep)
-    broken += one_stop_for_the_units(sweep, _held(sweep.world.fake._venue, sweep.leg))
+    held = _held(sweep.world.fake._venue, sweep.leg)
+    broken += one_stop_for_the_units(sweep, held)
+    broken += unprotected_counted(sweep, outcome, held)
     lines = sweep.world.lines[sweep.lines_from :]
     broken += no_stop_falsely_confirmed(
         sweep, outcome, [*lines, *(alerted if said is None else said)]
@@ -876,6 +927,8 @@ __all__ = [
     "JOURNAL_WRITES",
     "NRML",
     "SCENARIOS",
+    "FALL_WHILE_DOWN",
+    "FIRE_POINTS",
     "VENUE_CALLS",
     "CrashPoints",
     "GttCalls",
@@ -885,11 +938,14 @@ __all__ = [
     "alerted",
     "build",
     "check",
+    "continue_fired_next_day",
+    "continue_fired_same_day",
     "continue_next_day",
     "continue_next_day_sold_by_hand",
     "continue_same_day",
     "continue_sold_by_hand",
     "crashed_at",
+    "fall_while_down",
     "run_first",
     "sell_by_hand",
     "strategy_of",

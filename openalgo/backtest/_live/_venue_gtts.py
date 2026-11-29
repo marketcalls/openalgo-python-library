@@ -20,7 +20,10 @@ the style of the venue map's orders (`venue_map`).
   which the kernel places the leg's stop again (a second refusal exits it); MODIFIED,
   MODIFY_REFUSED, CANCELLED and CANCEL_REFUSED their calls; UNRESOLVED none: the session
   locks the strategy's entries and alerts (`_session_gtts`), never an exit (a carried
-  place under way the settle could not tell is then unsettled: `_carried_place`).
+  place under way the settle could not tell is then unsettled: `_carried_place`). The
+  answer to a modify or cancel of a GTT the kernel holds fired (its fire found while the
+  call waited: a restart's settle of a modify the crash caught under way, the review of
+  unit N5d, round 4) changes nothing: the kernel follows its child.
 - **Findings to kernel calls.** TRIGGERED and CHILD_MISSED `apply_gtt_triggered`, whose
   child order the session binds (`_session_gtts`); EXPIRED and REJECTED
   `apply_gtt_ended`; ENDED_OUTSIDE `apply_gtt_cancelled` as not asked for, after which
@@ -41,10 +44,8 @@ whole units, prices rupees, times UTC nanoseconds. Used by the loop only.
 
 from __future__ import annotations
 
-import enum
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from ..errors import LiveError, VenueRefusalError
@@ -60,6 +61,7 @@ from ._gtt_types import (
 )
 from ._journal_gtt_rows import GttTerms
 from ._types import LOGGER_NAME, Now, Purpose
+from ._venue_gtt_handled import APPLIED, GttApplied, GttHandled, refusal_words
 from ._venue_gtt_known import GttTakeBack, KernelGtt, gtt_terms
 from ._venue_requests import Priority
 
@@ -79,45 +81,10 @@ _CALLS = {
     GttAnswerKind.CANCELLED: "apply_gtt_cancelled",
     GttAnswerKind.CANCEL_REFUSED: "apply_gtt_cancel_refused",
 }
-
-
-class GttApplied(enum.Enum):
-    """What one GTT answer or finding did to the kernel (module docstring)."""
-
-    NOTHING = "nothing"
-    PLACED = "placed"
-    REFUSED = "refused"
-    MODIFIED = "modified"
-    MODIFY_REFUSED = "modify_refused"
-    CANCELLED = "cancelled"
-    CANCEL_REFUSED = "cancel_refused"
-    TRIGGERED = "triggered"
-    CHILD_MISSED = "child_missed"
-    ENDED = "ended"
-    ENDED_OUTSIDE = "ended_outside"
-    #: No kernel call: the session locks the strategy's entries and alerts.
-    UNRESOLVED = "unresolved"
-
-
-#: What each answer of `_CALLS` applies.
-_APPLIED = {
-    GttAnswerKind.MODIFY_REFUSED: GttApplied.MODIFY_REFUSED,
-    GttAnswerKind.CANCELLED: GttApplied.CANCELLED,
-    GttAnswerKind.CANCEL_REFUSED: GttApplied.CANCEL_REFUSED,
-}
-
-
-@dataclass(frozen=True)
-class GttHandled:
-    """What a GTT answer or finding did (`applied`), the requests it released for the
-    order worker (modifies and cancels that waited for a place's answer, a child's
-    binding), the kernel order of a fired GTT's child (`child`), and the words of a
-    result call the kernel refused (`refused`, "" for none)."""
-
-    applied: GttApplied
-    requests: tuple[GttRequest | BindGttChild, ...] = ()
-    child: int | None = None
-    refused: str = ""
+#: The kernel's states of a GTT that fired, its child working or ended.
+_KERNEL_FIRED = frozenset({"Triggered", "ChildFilled", "ChildCanceled"})
+#: The answers to a modify or cancel, which a GTT that fired takes no more.
+_CHANGES = frozenset({GttAnswerKind.MODIFIED, *_CALLS})
 
 
 class GttMap(GttTakeBack):
@@ -264,6 +231,15 @@ class GttMap(GttTakeBack):
         known.settling = False
         if request.action is GttAction.CANCEL:
             known.cancel_sent = False
+        if kind in _CHANGES and self._fired(gtt_id):
+            logger.info(
+                "%s: GTT g%d fired before the answer to its %s (%s): nothing applied",
+                self._strategy,
+                gtt_id,
+                request.action.value,
+                kind.value,
+            )
+            return GttHandled(GttApplied.NOTHING)
         if kind is GttAnswerKind.UNRESOLVED:
             known.placing_ns = None
             # A place carried from an earlier day under way rests in the kernel (its
@@ -284,7 +260,7 @@ class GttMap(GttTakeBack):
             refused = self._call(self._engine.apply_gtt_modify_refused, gtt_id)
             refused = refused or self._call(self._engine.apply_gtt_cancelled, gtt_id)
             return GttHandled(GttApplied.REFUSED, refused=refused)
-        applied = _APPLIED[kind]
+        applied = APPLIED[kind]
         call = getattr(self._engine, _CALLS[kind])
         return GttHandled(applied, refused=self._call(call, gtt_id))
 
@@ -332,7 +308,7 @@ class GttMap(GttTakeBack):
         try:
             child = int(self._engine.apply_gtt_triggered(outcome.gtt_id, self._now()))
         except VenueRefusalError as error:
-            return GttHandled(GttApplied.NOTHING, refused=_words(outcome.gtt_id, error))
+            return GttHandled(GttApplied.NOTHING, refused=refusal_words(outcome.gtt_id, error))
         known.child = child
         if outcome.event is GttEvent.CHILD_MISSED:
             return GttHandled(GttApplied.CHILD_MISSED, child=child)
@@ -347,6 +323,11 @@ class GttMap(GttTakeBack):
         view = self._engine.gtt(gtt_id)
         return view is not None and view["state"] in _KERNEL_ENDED
 
+    def _fired(self, gtt_id: int) -> bool:
+        """Whether the kernel holds GTT `gtt_id` fired: its child working or ended."""
+        view = self._engine.gtt(gtt_id)
+        return view is not None and view["state"] in _KERNEL_FIRED
+
     def _released(self, known: KernelGtt) -> tuple[GttRequest, ...]:
         deferred, known.deferred = known.deferred, []
         return tuple(self._request(command, known.seq) for command in deferred)
@@ -357,7 +338,7 @@ class GttMap(GttTakeBack):
         try:
             call(gtt_id, *args)
         except VenueRefusalError as error:
-            return _words(gtt_id, error)
+            return refusal_words(gtt_id, error)
         return ""
 
 
@@ -371,12 +352,6 @@ def _carried_place(engine: Any, request: GttRequest) -> bool:
     return view is not None and view["state"] == "Active"
 
 
-def _words(gtt_id: int, error: VenueRefusalError) -> str:
-    words = f"the engine refused a result of GTT g{gtt_id} ({error.kind}): {error}"
-    logger.error(words)
-    return words
-
-
 def _priority(known: KernelGtt, action: GttAction, terms: GttTerms) -> Priority:
     """A strategy's GTT order is ADJUST (its place ENTER); a leg's stop PROTECT, but a
     trailing modify (the same units) ADJUST."""
@@ -386,4 +361,4 @@ def _priority(known: KernelGtt, action: GttAction, terms: GttTerms) -> Priority:
     return Priority.ADJUST if trailing else Priority.PROTECT
 
 
-__all__ = ["GTT_COMMANDS", "GttApplied", "GttHandled", "GttMap"]
+__all__ = ["GTT_COMMANDS", "GttMap"]

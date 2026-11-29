@@ -33,6 +33,7 @@ import pytest
 from carry_samples import DAY1
 from crash_sweep import (
     CNC,
+    NEXT_DAY_RUN_S,
     NRML,
     alerted,
     check,
@@ -40,7 +41,7 @@ from crash_sweep import (
     continue_same_day,
     crashed_at,
 )
-from crash_sweep_protect import CONFIRMED
+from crash_sweep_protect import CONFIRMED, unprotected_counted
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES
 from session_samples import alerts
@@ -51,6 +52,11 @@ LEGS = pytest.mark.parametrize("leg", [CNC, NRML], ids=["cnc", "nrml"])
 DAYS = pytest.mark.parametrize("day", ["same", "next"])
 #: The locks that say the session could not tell something (`crash_sweep.CANNOT_TELL`).
 CANNOT_TELL = {"gtt_unresolved", "reconciliation"}
+#: The unprotected reason of a leg whose only stop is a GTT the restart could not tell, and
+#: the seconds a next day's start may take before its leg is restored (the countdown and
+#: the start's reads): the rest of the run is unprotected.
+UNTOLD_REASON = "stop GTT the restart could not tell"
+START_S = 30
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +170,17 @@ def test_a_next_day_that_cannot_tell_never_calls_a_stop_gtt_confirmed(
         # Its record was rebuilt from the last save: no day-close record is named for it.
         assert [line for line in lines if f"continued from its session of {DAY1}" in line]
         assert not [line for line in lines if "continued from its day-close record" in line]
+        # No stop rested at the broker all session: the result and the summary count it
+        # (the review of unit N5d, round 4, finding 2), with the reason the GTT stands in.
+        windows = [w for w in outcome.unprotected if w.strategy == name]
+        end_ns = sweep.world.fake.clock.now()
+        seconds = sum(w.seconds(end_ns) for w in windows)
+        assert seconds >= NEXT_DAY_RUN_S - START_S
+        assert UNTOLD_REASON in {w.reason for w in windows}
+        figures = [part for line in lines for part in line.split("\n") if "Unprotected" in part]
+        (figure,) = [part for part in figures if part.startswith("Unprotected")]
+        assert int(figure.split(":")[1].split()[0]) >= NEXT_DAY_RUN_S - START_S
+        assert unprotected_counted(sweep, outcome, held(sweep)) == []
     finally:
         patch.undo()
 

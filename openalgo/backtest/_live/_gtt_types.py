@@ -263,6 +263,18 @@ class BindGttChild:
     priority = Priority.PROTECT
 
 
+@dataclass(frozen=True)
+class PlaceFired:
+    """The start's read of the GTT book showed no GTT of the shape of the journal's stop
+    GTT `seq`, whose place a crash caught under way (REQUESTED, bound to no trigger ID), and
+    the order book one order of its child's shape placed since its place was recorded,
+    `order_id` (`_gtt_follow_unanswered`): its child, when the leg fell by exactly the GTT's
+    units (`_restart_unanswered`)."""
+
+    seq: int
+    order_id: str
+
+
 #: The FIFO key of a GTT's requests in the worker's queue: ("gtt", strategy, kernel GTT).
 GttKey = tuple[str, str, int]
 
@@ -314,6 +326,7 @@ __all__ = [
     "GttOutcome",
     "GttRequest",
     "LegHeld",
+    "PlaceFired",
     "ReadGtts",
     "gtt_key",
 ]

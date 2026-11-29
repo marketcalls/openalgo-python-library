@@ -24,7 +24,9 @@ with why it was not.
 **The record.** The kernel's carried state with what a close's record adds
 (`_carry_rebuild_record`: the leg's reference of the broker's units from the save's last
 reconciliation read when it still holds (a strategy GTT order resting at the broker leaves
-it standing), the carried GTTs it confirms, and the journal's
+it standing, and so does an order the save holds as not sent, an exit that waited for its
+GTT's modify or cancel: the review of unit N5d, round 4), the carried GTTs it confirms, and
+the journal's
 GTT each carried GTT is bound to, by the save's bindings and the day's GTTs by kernel id).
 A GTT that fired before the session stopped is not carried, and `write` ends its journal
 GTT. Under `REBUILT_KEY`: when the session stopped (the latest of its save and the
@@ -60,7 +62,7 @@ from ..errors import ConfigError, LiveError
 from ._carry_books import BookReads
 from ._carry_fired import fired_after_save
 from ._carry_rebuild_gtts import GttContext, apply, unsent
-from ._carry_rebuild_record import add_record_parts, resting_gtt_orders
+from ._carry_rebuild_record import add_record_parts, quiet_orders
 from ._carry_rebuild_words import NamedWords
 from ._carry_start import BINDINGS_KEY
 from ._fill_ledger import FillLedger
@@ -184,10 +186,10 @@ def rebuild(
         )
     working = set(call(engine.working_orders))
     opening = (*_opening(saved, pairs, working), *gtts.opening)
-    resting = resting_gtt_orders(engine, saved.product)
+    quiet = quiet_orders(engine, saved, pairs)
     call(engine.stop_session)
     carried = dict(call(engine.carried_state))
-    add_record_parts(carried, rows, found.state, journal, day, working - resting)
+    add_record_parts(carried, rows, found.state, journal, day, working - quiet)
     kept = journal.user_state(name)
     versions = [v for v in journal.versions(day=day) if v.strategy == name]
     rebuilt = Rebuilt(

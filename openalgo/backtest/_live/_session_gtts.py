@@ -53,7 +53,7 @@ from ._session_trader import Trader
 from ._stops_kernel import PROTECT_FLAT, protect
 from ._types import LOGGER_NAME, AlertKind, OrderStatus, OrderUpdate, Purpose
 from ._venue_children import missed_child_id
-from ._venue_gtts import GttApplied, GttHandled
+from ._venue_gtt_handled import GttApplied, GttHandled
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -240,12 +240,13 @@ class GttNewsHandler:
             when = "on a trading day no session ran" if MISSED_DAY in outcome.flags else ""
             when = when or "and its child order was not found"
             done = "bought" if terms.side == "BUY" else "sold"
+            either = f"; {outcome.message}" if outcome.message else ""
             session.alert(
                 AlertKind.WARN,
                 f"{trader.name}: {_named(outcome.trigger_id, purpose)} of {trader.symbol} "
                 f"{trader.exchange} fired {when}: its {outcome.units} units are recorded "
                 f"{done} at the child's limit, {outcome.price:.2f}, flagged "
-                f"{', '.join(outcome.flags)}; the contract note holds the true price",
+                f"{', '.join(outcome.flags)}{either}; the contract note holds the true price",
             )
 
     def _unresolved(self, trader: Trader, why: str) -> None:

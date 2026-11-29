@@ -164,7 +164,13 @@ def test_a_place_never_sent_while_the_position_fell_by_its_units_is_unresolved(
     make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
 ):
     # The leg's units fell by the GTT's (a child of its shape may have sold them): it may
-    # have landed and fired, so it is never placed again.
+    # have landed and fired, so it is never placed again. On a broker's book of active GTTs
+    # only, which names no strategy, the sale by hand has the very shape of the GTT's child
+    # placed since its place and the leg fell by exactly its units: the restart takes it as
+    # the child of a place that landed and fired (the review of unit N5d, round 4, finding
+    # 1; put to the lead as a departure from ruling N5a-5): the leg is flat, its exit
+    # recorded at that order's fill. The sandbox's book names the sale's strategy, and a
+    # book that keeps ended GTTs would list the place triggered had it fired.
     world = carried_world(
         make_fake_openalgo, monkeypatch, tmp_path, history=history, analyzer=analyzer
     )
@@ -172,12 +178,21 @@ def test_a_place_never_sent_while_the_position_fell_by_its_units_is_unresolved(
     tuesday_until_the_crash(world, monkeypatch, CncKept, reached=False)
     sold_by_hand(world)
     world.script.sleep(60)
+    indistinct = not history and not analyzer
+    if indistinct:
+        world.trace.waive("isolation", "the sale by hand bound as the child of a place under way")
 
-    restart(world, CncKept, stop_ns=on(DAY2, 14, 57))
+    outcome = restart(world, CncKept, stop_ns=on(DAY2, 14, 57))
 
     assert places_after(world, RESTART) == []
-    (locked,) = [a for a in alerts(caplog, "error") if "entries are locked" in a]
-    assert "it may have landed and fired, so it is not placed again" in locked
+    locked = [a for a in alerts(caplog, "error") if "entries are locked" in a]
+    if indistinct:
+        assert locked == []
+        assert outcome.open_positions == ()
+        assert held(world) == 0
+    else:
+        (words,) = locked
+        assert "it may have landed and fired, so it is not placed again" in words
 
 
 @MODES

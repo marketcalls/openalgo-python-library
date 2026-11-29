@@ -263,6 +263,39 @@ class JournalGtts(JournalHandle):
                 (self._ledger, key, seq, order_id, kernel, now),
             )
 
+    def fire_unanswered(self, seq: int, order_id: str, kernel_order: int, *, note: str) -> None:
+        """Bind the child order of GTT `seq` whose place never answered with a trigger ID
+        (REQUESTED: the crash lost its answer) and that fired before any read named it,
+        broker order `order_id` followed as kernel order `kernel_order`, and note it FIRED
+        with why (`note`), in one write on the session's day: a restart found the place
+        fired (`_restart_unanswered`). Its trigger ID stays unknown. Binding the same child
+        again changes nothing. Raises JournalError for a GTT not in the ledger, one bound to
+        a trigger or no longer REQUESTED, an order that is another GTT's child or that the
+        session placed itself on the day, or with no `start_session`."""
+        check_name("order_id", order_id)
+        kernel = whole_number("kernel_order", kernel_order)
+        key, now = self._day_key(None, "bind a GTT's child"), self._now_ns()
+        with self._sql("bind the child of a GTT whose place was unanswered") as sql:
+            gtt = self._gtt(sql, seq)
+            child = sql.execute(_CHILD, (self._ledger, seq)).fetchone()
+            if gtt.state is GttState.FIRED and child is not None and child["order_id"] == order_id:
+                return
+            if gtt.trigger_id is not None or gtt.state is not GttState.REQUESTED:
+                raise JournalError(
+                    f"GTT {seq} is {gtt.state.value} with trigger {gtt.trigger_id!r}: only a "
+                    "place that never answered is fired with its child unnamed by the broker"
+                )
+            self._check_child(sql, seq, key, order_id, child)
+            sql.execute(
+                "INSERT INTO gtt_children VALUES (?, ?, ?, ?, ?, ?)",
+                (self._ledger, key, seq, order_id, kernel, now),
+            )
+            sql.execute(
+                "UPDATE gtts SET state = ?, changed_ns = ? WHERE ledger = ? AND seq = ?",
+                (GttState.FIRED.value, now, self._ledger, seq),
+            )
+            sql.execute(_STATE, (self._ledger, seq, GttState.FIRED.value, note, now))
+
     def gtt_child(self, seq: int) -> GttChild | None:
         """The child order GTT `seq` placed, or None while none is bound."""
         with self._sql("read the GTT's child") as sql:

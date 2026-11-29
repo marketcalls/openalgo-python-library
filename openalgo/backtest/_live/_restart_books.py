@@ -1,16 +1,6 @@
-"""The books read at every start, and a restart judged against them (16-session-design 3.1
-steps 9 and 10, 3.6, 5.5; unit 12), before the plan is built.
-
-**Step 9** (`read_start`): while the journal holds unbound intents of the day (a restart),
-the order worker resolves them against the order book before anything else is sent; an
-ERROR alert names them after `UNBOUND_AT_START_ALERT_S`, and an intent the book cannot
-tell from another order refuses the start (LiveError: the user checks the order book).
-**Step 10**: the worker reads the position, order and trade books (`ReadBooks`; with the
-holdings in a session with a CNC strategy), again every `START_BOOKS_RETRY_S` while one
-cannot be read, for at most `START_BOOKS_WAIT_S` (then LiveError naming the books that
-failed). The messages the worker
-posts meanwhile are kept for the loop (`StartBooks.deferred`), but the resolutions, which
-the journal holds already.
+"""A restart judged against the books read at every start (16-session-design 3.1 step 10,
+3.6, 5.5; unit 12), before the plan is built; the reads themselves (steps 9 and 10) are
+`_restart_reads`'.
 
 A strategy whose saved state is of another instrument than the session trades for it
 (the same class name moved to another symbol or contract) refuses the start, naming both
@@ -28,7 +18,8 @@ against the broker's: a broker position on a traded symbol that no journal posit
 holds, and an MIS journal position the broker does not hold that no trade of another order
 explains, refuse the start (LiveError naming them and what to do; nothing has been sent).
 A CNC or NRML leg saved today counts the fills of its GTTs' children the journal binds
-after the save, and its fall toward a GTT the start found fired or gone resumes it; any
+after the save, and its fall toward a GTT the start found fired or gone resumes it, a stop
+GTT place under way at the crash that fired among them (`_restart_unanswered`); any
 other fall of a leg whose stop is a GTT is a mismatch that locks its entries, never a
 refusal, while one under `positional_stops="rearm_daily"` the books show flat is refused as
 an MIS leg is; one resumed with a GTT entry the start found fired or gone, whose move the
@@ -44,51 +35,26 @@ signed units. Run by the main thread at the start.
 
 from __future__ import annotations
 
-import logging
+import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .._layout import NANOS_PER_SECOND
 from .._products import OVERNIGHT_PRODUCTS
 from ..errors import LiveError
 from ._broker_units import strategy_units
 from ._carry_start import CarryAtStart
-from ._group_rules import GroupFigure, and_join
+from ._group_rules import GroupFigure
 from ._groups import InstrumentGroup, instrument_groups
-from ._order_book import Resolved
 from ._reconcile_rules import Kind, LegBooks, RestartKind, judge, leg_books, restart_kind
 from ._reconcile_rules import unexplained_by as unexplained_units
 from ._restart_carried import carried_units, carried_verdict, gone_moves
 from ._restart_fired import fired_verdict, saved_gtts, unseen_entry
 from ._restart_groups import UNEXPLAINED_FLAT_ADVICE, judge_group
+from ._restart_reads import StartBooks, unread_words
 from ._restart_stops import alert_missing_stops, working_stop_words
+from ._restart_unanswered import FiredPlace, fired_places
 from ._session_saved import Saved, another_instrument, read_saved
-from ._types import LOGGER_NAME, AlertKind
-from ._worker_queue import ReadBooks
-from .inbox import Books, Envelope, GuardLocked, NotSent, Resolutions, WorkerFailed
-
-logger = logging.getLogger(LOGGER_NAME)
-
-#: Seconds unbound intents may wait at a start before an ERROR alert names them (3.1 step 9).
-UNBOUND_AT_START_ALERT_S = 60.0
-#: Seconds the start waits for readable books, and between two reads (3.1 step 10).
-START_BOOKS_WAIT_S = 30.0
-START_BOOKS_RETRY_S = 2.0
-#: Seconds the start waits between two looks at the worker under the test seam.
-START_POLL_S = 0.5
-#: The generation of the start's book reads (the reconciler numbers its own from 1).
-_START_GENERATION = 0
-
-_NS = NANOS_PER_SECOND
-
-
-@dataclass(frozen=True)
-class StartBooks:
-    """The start's book read (`books`) and the worker's messages kept for the loop."""
-
-    books: Books
-    deferred: tuple[Envelope, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,7 +64,8 @@ class LegStart:
     and, for a difference, how the reconciler would (`_reconcile_rules.Kind`); for a
     member of a shared instrument, the group it was judged with (`group`, None alone);
     whether it resumes awaiting a read (`awaits_read`: a GTT entry the start found fired
-    or gone, `_restart_fired.unseen_entry`)."""
+    or gone, `_restart_fired.unseen_entry`); the stop GTT places under way at the crash the
+    start found fired with their child (`fired_places`, `_restart_unanswered`)."""
 
     saved: Saved | None
     journal_units: int
@@ -108,6 +75,7 @@ class LegStart:
     kind: Kind = Kind.AGREE
     group: GroupFigure | None = None
     awaits_read: bool = False
+    fired_places: tuple[FiredPlace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,7 +86,8 @@ class _Found:
     found fired or gone (`_restart_carried.gone_moves`; None for a leg not carried); for a
     CNC or NRML leg saved today, its saved GTTs' moves by firing the start's read found
     fired or gone (`_restart_fired.saved_gtts`; None for any other), and those of its GTT
-    entries (`entries`); what a refusal of it as flat says of its saved stop order still
+    entries (`entries`), and its stop GTT places under way that fired (`places`, their
+    moves among `fired`); what a refusal of it as flat says of its saved stop order still
     working (`working_stop`, `_restart_stops.working_stop_words`)."""
 
     spec: Any
@@ -130,6 +99,7 @@ class _Found:
     fired: frozenset[int] | None = None
     entries: tuple[int, ...] = ()
     working_stop: str = ""
+    places: tuple[FiredPlace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,110 +112,6 @@ class Restart:
     read_ns: int
 
 
-def read_start(
-    worker: Any, inbox: Any, settings: Any, journal: Any, day: Any, alerts: Any
-) -> StartBooks:
-    """Steps 9 and 10 (module docstring). Raises LiveError for an ambiguous unbound
-    intent, a mode change, or books that cannot be read in time; the worker's own failure
-    as it failed."""
-    deferred: list[Envelope] = []
-    began_ns, alerted = settings.now(), False
-    while unbound := journal.unbound(day=day):
-        if not alerted and settings.now() - began_ns >= round(UNBOUND_AT_START_ALERT_S * _NS):
-            alerted = True
-            names = ", ".join(intent.intent_id for intent in unbound)
-            alerts.send(
-                AlertKind.ERROR,
-                f"the start waits for the order book to show intents {names}: nothing is "
-                "sent for their instruments until it does",
-            )
-        _turn(worker, inbox, settings, deferred)
-    until_ns = settings.now() + round(START_BOOKS_WAIT_S * _NS)
-    last: Books | None = None
-    while True:
-        worker.put(ReadBooks(_START_GENERATION))
-        asked_ns = settings.now()
-        while (books := _turn(worker, inbox, settings, deferred)) is None:
-            if settings.now() >= until_ns:
-                raise LiveError(_unread(last))
-        if not _failed(books):
-            return StartBooks(books, tuple(deferred))
-        last = books
-        while settings.now() < asked_ns + round(START_BOOKS_RETRY_S * _NS):
-            _turn(worker, inbox, settings, deferred)
-        if settings.now() >= until_ns:
-            raise LiveError(_unread(last))
-
-
-def _unread(books: Books | None) -> str:
-    """The refusal of a start whose books could not be read, naming those of the last read
-    (`books`) that failed; with none failed or none read, every book the start judges by."""
-    failed = [] if books is None else _failed(books)
-    named = and_join(failed) or (
-        "position, order and trade books (and the holdings, for a CNC strategy)"
-    )
-    return (
-        f"OpenAlgo's {named} could not be read at the start, so the session cannot tell what "
-        "the broker holds: check OpenAlgo and the broker's login, then start again"
-    )
-
-
-def _turn(worker: Any, inbox: Any, settings: Any, deferred: list[Envelope]) -> Books | None:
-    """Let the worker work once (inline under the test seam) and take what it posted: the
-    books when they came, else None. Raises as `read_start` does."""
-    if settings.threads:
-        envelope = inbox.take(wait_s=START_POLL_S)
-        envelopes = [] if envelope is None else [envelope]
-    else:
-        worker.step()
-        envelopes = []
-        while (envelope := inbox.take()) is not None:
-            envelopes.append(envelope)
-        if not envelopes:
-            settings.sleep(START_POLL_S)
-    books = None
-    for envelope in envelopes:
-        message = envelope.message
-        if isinstance(message, Books):
-            books = message
-        elif isinstance(message, WorkerFailed):
-            raise message.error
-        elif isinstance(message, GuardLocked):
-            raise LiveError(
-                "OpenAlgo's mode changed during the start: start again in the mode wanted"
-            )
-        elif isinstance(message, NotSent) and isinstance(message.request, ReadBooks):
-            raise LiveError(f"the books were not read at the start: {message.error}")
-        elif isinstance(message, Resolutions):
-            _ambiguous(message)
-        else:
-            deferred.append(envelope)
-    return books
-
-
-def _ambiguous(message: Resolutions) -> None:
-    for resolution in message.resolutions:
-        if resolution.kind is Resolved.AMBIGUOUS:
-            raise LiveError(
-                f"intent {resolution.intent.intent_id} of {resolution.intent.symbol} cannot "
-                f"be told apart in the order book from {', '.join(resolution.candidates)}: "
-                "check the order book in OpenAlgo, then start again"
-            )
-
-
-def _failed(books: Books) -> list[str]:
-    """The books the start judges by that a read failed, by name: of the position, order
-    and trade books, and the holdings when the session reads them (a CNC strategy)."""
-    answers = (
-        ("position book", books.positionbook),
-        ("holdings", books.holdings),
-        ("order book", books.orderbook),
-        ("trade book", books.tradebook),
-    )
-    read = [(name, answer) for name, answer in answers if answer is not None]
-    return [name for name, answer in read if answer.get("status") != "success"]
-
-
 def judge_start(
     spec: Any, journal: Any, start: StartBooks, alerts: Any, carry: CarryAtStart | None = None
 ) -> Restart:
@@ -254,8 +120,10 @@ def judge_start(
     `_restart_carried` judges it (module docstring). Raises LiveError, once, for the
     positions a restart cannot resume and the strategies saved on another instrument,
     naming them."""
-    day, books = spec.day, start.books
+    day = spec.day
     own = {order.order_id for order in journal.bound_orders(day=day)}
+    groups = instrument_groups((s.name, s.symbol, s.exchange, s.product) for s in spec.strategies)
+    shared = {name for group in groups if group.shared for name in group.members}
     found: dict[str, _Found] = {}
     moved: list[str] = []
     for each in spec.strategies:
@@ -265,34 +133,12 @@ def judge_start(
         if elsewhere is not None:
             moved.append(elsewhere)
             continue
-        leg = leg_books(
-            books.positionbook,
-            books.tradebook,
-            books.orderbook,
-            each.symbol,
-            each.exchange,
-            product=each.product,
-            holdings=books.holdings,
-        )
-        if leg.units is None or leg.trades is None:
-            raise LiveError(_unread(books))
-        carried = None if saved is not None else carried_units(carry, each)
-        units = _journal_units(saved, journal, day, leg) if carried is None else carried
-        moves = None if carried is None else gone_moves(carry, each.name, start.deferred)
-        fired: frozenset[int] | None = None
-        entries: tuple[int, ...] = ()
-        if saved is not None and each.product in OVERNIGHT_PRODUCTS:
-            gtts = saved_gtts(saved, journal, day, each.name, leg, start.deferred)
-            units, fired, entries = units + gtts.fallen, gtts.moves, gtts.entries
-            own |= gtts.children
-        broker = strategy_units(each.product, units, leg.units)
-        stop = working_stop_words(saved, journal, leg)
-        found[each.name] = _Found(each, saved, leg, broker, units, moves, fired, entries, stop)
+        alone = each.name not in shared
+        found[each.name] = _found(each, saved, journal, start, carry, own, day=day, alone=alone)
     own = frozenset(own)
     legs: dict[str, LegStart] = {}
     refused: list[str] = []
-    named = ((s.name, s.symbol, s.exchange, s.product) for s in spec.strategies)
-    for group in instrument_groups(named):
+    for group in groups:
         members = [found[name] for name in group.members if name in found]
         if not members:
             continue
@@ -305,7 +151,56 @@ def judge_start(
         positions = ["the start cannot resume: " + "; ".join(refused)] if refused else []
         raise LiveError(". ".join([*positions, *moved]))
     alert_missing_stops(spec, legs, journal, alerts)
-    return Restart(legs, own, books.started_ns)
+    return Restart(legs, own, start.books.started_ns)
+
+
+def _found(
+    each: Any,
+    saved: Saved | None,
+    journal: Any,
+    start: StartBooks,
+    carry: CarryAtStart | None,
+    own: set[str],
+    *,
+    day: dt.date,
+    alone: bool,
+) -> _Found:
+    """Strategy `each` before it is judged (`_Found`), with `saved` its saved state of
+    trading `day`, the session's: its leg's books, journal position and the broker's
+    units; the broker order IDs its GTTs' children bind are added to `own`, and so are
+    those of the GTT places under way that fired, judged for a strategy `alone` on its
+    instrument (`_restart_unanswered`). Raises LiveError for books it cannot read,
+    JournalError when the journal cannot be read."""
+    books = start.books
+    leg = leg_books(
+        books.positionbook,
+        books.tradebook,
+        books.orderbook,
+        each.symbol,
+        each.exchange,
+        product=each.product,
+        holdings=books.holdings,
+    )
+    if leg.units is None or leg.trades is None:
+        raise LiveError(unread_words(books))
+    carried = None if saved is not None else carried_units(carry, each)
+    units = _journal_units(saved, journal, day, leg) if carried is None else carried
+    moves = None if carried is None else gone_moves(carry, each.name, start.deferred)
+    fired: frozenset[int] | None = None
+    entries: tuple[int, ...] = ()
+    if saved is not None and each.product in OVERNIGHT_PRODUCTS:
+        gtts = saved_gtts(saved, journal, day, each.name, leg, start.deferred)
+        units, fired, entries = units + gtts.fallen, gtts.moves, gtts.entries
+        own |= gtts.children
+    broker = strategy_units(each.product, units, leg.units)
+    places: tuple[FiredPlace, ...] = ()
+    if saved is not None and fired is not None and alone:
+        figures = (units, leg.units)
+        places = fired_places(saved, journal, day, each.name, start.deferred, figures)
+        fired |= {place.move for place in places}
+        own |= {place.order_id for place in places}
+    stop = working_stop_words(saved, journal, leg)
+    return _Found(each, saved, leg, broker, units, moves, fired, entries, stop, places)
 
 
 def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str | None]:
@@ -322,7 +217,10 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
         judged = fired_verdict(units, broker, judged, found.fired, stop_gtt=each.stop_gtt)
     verdict, kind = judged
     awaits = verdict is RestartKind.RESUME and unseen_entry(units, broker, found.entries)
-    start = LegStart(found.saved, units, broker, leg, verdict, kind, awaits_read=awaits)
+    places = found.places if verdict is RestartKind.RESUME else ()
+    start = LegStart(
+        found.saved, units, broker, leg, verdict, kind, awaits_read=awaits, fired_places=places
+    )
     if verdict is RestartKind.UNKNOWN_POSITION:
         return [start], (
             f"OpenAlgo's books show {broker} units of {each.symbol} {each.exchange}, which "
@@ -387,14 +285,4 @@ def _journal_units(saved: Saved | None, journal: Any, day: Any, leg: LegBooks) -
     return units
 
 
-__all__ = [
-    "START_BOOKS_RETRY_S",
-    "START_BOOKS_WAIT_S",
-    "START_POLL_S",
-    "UNBOUND_AT_START_ALERT_S",
-    "LegStart",
-    "Restart",
-    "StartBooks",
-    "judge_start",
-    "read_start",
-]
+__all__ = ["LegStart", "Restart", "judge_start"]

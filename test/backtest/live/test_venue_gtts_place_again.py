@@ -17,7 +17,8 @@ from test_kernel_gtts import G1, STOP_3, at, holding
 
 from openalgo.backtest._live._gtt_types import GttAnswer, GttAnswerKind
 from openalgo.backtest._live._types import LOGGER_NAME
-from openalgo.backtest._live._venue_gtts import GttApplied, GttMap
+from openalgo.backtest._live._venue_gtt_handled import GttApplied
+from openalgo.backtest._live._venue_gtts import GttMap
 
 STRATEGY = "CncHold"
 #: The journal's number and the broker's trigger ID of the placed stop GTT.

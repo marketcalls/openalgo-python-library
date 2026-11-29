@@ -52,7 +52,8 @@ from ._journal_file import DEFAULT_BUSY_TIMEOUT_S
 from ._locked_entries import STARTING_LOCK
 from ._preflight_carry import refuse_kept
 from ._preflight_plan import WARNING
-from ._restart_books import judge_start, read_start
+from ._restart_books import judge_start
+from ._restart_reads import read_start
 from ._session_account import Opened, open_account
 from ._session_banner import BANNER_ALERT_LINES, banner_lines
 from ._session_figures import DayFigures

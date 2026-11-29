@@ -15,6 +15,11 @@ continuation, which these checks judge at its end over the fake's books.
   calls a stop GTT confirmed at the broker that it names by no trigger ID (a place never
   answered), or by the trigger ID of a GTT the broker had ended before the continuation
   began.
+- **The time without a stop counted** (`unprotected_counted`; the review of unit N5d, round 4,
+  finding 2): when the account holds units of the leg at the continuation's end with no one
+  stop at the broker for exactly them, the result's unprotected table has a window of the
+  strategy that lasts to the end (open, or closed within `ENDS_WITH_RUN_S` of it), so the
+  summary's Unprotected seconds count that time, whatever stop the session holds back on.
 
 Quantities are whole units, times UTC nanoseconds on the fake's clock.
 """
@@ -26,6 +31,11 @@ from typing import Any
 
 #: The words a line calls a stop GTT confirmed by (`_stops_gtt.gtt_words`).
 CONFIRMED = re.compile(r"stop GTT (?:(?!not )(\S+) )?confirmed at the broker")
+#: Seconds before the continuation's end within which a window closed still lasts to it:
+#: the safe stop and the close read the books after the run's last step.
+ENDS_WITH_RUN_S = 10
+#: Nanoseconds per second on the fake's clock.
+_NS = 1_000_000_000
 
 
 def one_stop_for_the_units(sweep: Any, held: int) -> list[str]:
@@ -82,4 +92,26 @@ def no_stop_falsely_confirmed(sweep: Any, outcome: Any, lines: list[str]) -> lis
     return broken
 
 
-__all__ = ["CONFIRMED", "no_stop_falsely_confirmed", "one_stop_for_the_units"]
+def unprotected_counted(sweep: Any, outcome: Any, held: int) -> list[str]:
+    """The time without a stop counted (module docstring), `held` the leg's units at the
+    fake at the continuation's end."""
+    if held <= 0 or not one_stop_for_the_units(sweep, held):
+        return []
+    name, end_ns = sweep.strategy.__name__, sweep.world.fake.clock.now()
+    windows = [w for w in outcome.unprotected if w.strategy == name]
+    lasting = [w for w in windows if w.to_ns is None or end_ns - w.to_ns <= ENDS_WITH_RUN_S * _NS]
+    if lasting:
+        return []
+    return [
+        f"the account holds {held} units with no stop at the broker for them, and the "
+        f"result's unprotected windows of {name} end before the run: {windows}"
+    ]
+
+
+__all__ = [
+    "CONFIRMED",
+    "ENDS_WITH_RUN_S",
+    "no_stop_falsely_confirmed",
+    "one_stop_for_the_units",
+    "unprotected_counted",
+]

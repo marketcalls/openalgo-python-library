@@ -51,7 +51,11 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
   rest at the broker, which only a read of the GTT book can tell): settled by the order
   worker as an unanswered place (`_carry_restore.settle_place`; the lead's ruling N5a-5):
   one of its shape resting is bound, none with no fall since a reference from before the
-  place is placed again once, anything else is unresolved.
+  place is placed again once, anything else is unresolved. But a Requested stop GTT whose
+  place the start found fired with its child (`fired`, `_restart_unanswered`; the review
+  of unit N5d, round 4) is taken back placed, and its child handed to the loop as the
+  follower's TRIGGERED finding, which the kernel follows as the leg's exit; nothing is
+  sent for it.
 - Anything else: unsettled.
 
 "Bound" is a journal's GTT bound to the broker's trigger ID that has not ended (placed,
@@ -112,15 +116,18 @@ class Settle(enum.Enum):
     SETTLE_PLACE = "settle_place"
     SETTLE_MODIFY = "settle_modify"
     FIRED = "fired"
+    FIRED_PLACE = "fired_place"
     UNSETTLED = "unsettled"
 
 
 @dataclass(frozen=True)
 class Settled:
-    """What `settle` decided for a restored GTT, and why when it is unsettled."""
+    """What `settle` decided for a restored GTT, why when it is unsettled, and the child
+    order of a place under way that the start found fired (FIRED_PLACE)."""
 
     settle: Settle
     why: str = ""
+    child: str = ""
 
 
 def settle(view: Mapping[str, Any], row: GttBinding | None) -> Settled:
@@ -173,13 +180,16 @@ def restore_gtts(
     trader: Trader,
     bindings: Mapping[int, int] | None = None,
     saved: Mapping[int, str] | None = None,
+    fired: Mapping[int, str] | None = None,
 ) -> None:
     """Take back `trader`'s restored GTTs (module docstring) and hand the order worker the
     calls that never reached it, after the kernel's restore and before its leg is
     protected; `session` is the `_session_loop.Session`, `bindings` the journal's GTT of
     each kernel GTT the saved state kept (`_carry_restore.gtt_bindings`), by which a GTT
     carried from an earlier day is found, and `saved` the kernel's state of each GTT the
-    saved state holds, by kernel id (None: every GTT of the kernel, as it stands). A GTT
+    saved state holds, by kernel id (None: every GTT of the kernel, as it stands), and
+    `fired` the child order of each stop GTT place under way the start found fired, by the
+    journal's GTT (`_restart_unanswered`). A GTT
     the save holds Active that the kernel moved to a modify or cancel since (an order of
     the save the restart rejected, after which the kernel fits its stop again: the review
     of unit N5d, round 2) is taken back as the save holds it, and the loop sends the
@@ -203,6 +213,9 @@ def restore_gtts(
     for view in views:
         row = rows.get(int(view["gtt_id"]))
         decided = settle(view, row)
+        child = None if row is None else (fired or {}).get(row.seq)
+        if decided.settle is Settle.SETTLE_PLACE and child and view["state"] == "Requested":
+            decided = Settled(Settle.FIRED_PLACE, child=child)
         requests += _apply(session, trader, gtts, view, row, decided)
         session.event(
             "gtt_restored", strategy=trader.name, gtt=view["gtt_id"], settle=decided.settle.value
@@ -234,6 +247,14 @@ def _apply(
         return gtts.requests({**view, "command": "place_gtt"})
     if decided.settle is Settle.SETTLE_PLACE and row is not None:
         return settle_place(gtts, view, row)
+    if decided.settle is Settle.FIRED_PLACE and row is not None:
+        # Its place reached the broker and it fired while no session ran: the kernel takes
+        # it placed, then its child as the leg's exit (`_restart_unanswered`).
+        gtts.take_back(view, seq=row.seq, trigger_id="", unsettled=False)
+        call(trader.engine.apply_gtt_placed, gtt_id)
+        found = outcome_of(Followed(row), GttEvent.TRIGGERED, order_id=decided.child)
+        session.parts.inbox.put(GttNews(found))
+        return []
     seq = None if row is None else row.seq
     trigger_id = "" if row is None or row.trigger_id is None else row.trigger_id
     unsettled = decided.settle is Settle.UNSETTLED

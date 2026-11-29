@@ -313,3 +313,39 @@ def test_a_gtt_that_never_reached_the_broker_has_no_child(path):
 def test_a_gtt_with_no_child_bound_answers_none(path):
     with started_journal(path) as journal:
         assert (journal.gtt_child(fired(journal)), journal.gtt_of_child("B-77")) == (None, None)
+
+
+# ----- a place that answered nothing and fired (the review of unit N5d, round 4) ----------
+
+
+def test_a_place_that_answered_nothing_and_fired_binds_its_child_and_ends_fired(path):
+    with started_journal(path) as journal:
+        seq = recorded(journal)
+        journal.fire_unanswered(seq, "B-77", 4, note="fired while down")
+        journal.fire_unanswered(seq, "B-77", 4, note="fired while down")
+        gtt, child = journal.gtt(seq), journal.gtt_child(seq)
+        states = journal.gtt_states(seq)
+
+        assert (gtt.state, gtt.trigger_id) == (GttState.FIRED, None)
+        assert (child.order_id, child.kernel_order) == ("B-77", 4)
+        assert states[-1][:2] == (GttState.FIRED, "fired while down")
+        assert [state for state, _, _ in states].count(GttState.FIRED) == 1
+        assert journal.open_gtts() == []
+
+
+def test_only_a_place_that_never_answered_fires_with_no_trigger(path):
+    with started_journal(path) as journal:
+        bound = fired(journal)
+        with pytest.raises(JournalError, match="only a place that never answered"):
+            journal.fire_unanswered(bound, "B-77", 4, note="")
+        refused = recorded(journal, 2)
+        journal.set_gtt_state(refused, GttState.NOT_PLACED)
+        with pytest.raises(JournalError, match="only a place that never answered"):
+            journal.fire_unanswered(refused, "B-78", 5, note="")
+
+
+def test_an_order_the_session_placed_itself_is_no_child_of_a_place_that_answered_nothing(path):
+    with started_journal(path) as journal:
+        a_bound_order(journal, "i1", "B-77")
+        with pytest.raises(JournalError, match="placed by the session itself"):
+            journal.fire_unanswered(recorded(journal), "B-77", 4, note="")

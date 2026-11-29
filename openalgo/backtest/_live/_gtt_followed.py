@@ -13,12 +13,13 @@ Times are UTC nanoseconds, prices rupees, quantities signed whole units.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ._gtt_book import GttRow, Seen
 from ._gtt_reads import LegKey
 from ._gtt_types import GttEvent, GttOutcome
-from ._journal_gtt_rows import GttBinding, GttTerms
+from ._journal_gtt_rows import GttBinding, GttState, GttTerms
 
 #: How each ending the book shows is noted, and the outcome it is.
 ENDINGS = {
@@ -86,6 +87,17 @@ def unknown_status(followed: Followed, row: GttRow) -> str:
     )
 
 
+def went_modifying(states: Sequence[GttState]) -> bool:
+    """Whether a GTT whose journal took `states` (oldest first) went from the book or
+    fired with a modify of it under way: its last state before it was noted TRIGGERED is
+    MODIFYING (the crash caught the modify, which may have reached the broker: the review
+    of unit N5d, round 4)."""
+    left = list(states)
+    while left and left[-1] is GttState.TRIGGERED:
+        left.pop()
+    return bool(left) and left[-1] is GttState.MODIFYING
+
+
 def outcome_of(
     followed: Followed,
     event: GttEvent,
@@ -119,4 +131,4 @@ def outcome_of(
     )
 
 
-__all__ = ["ENDINGS", "Followed", "other_terms", "outcome_of", "unknown_status"]
+__all__ = ["ENDINGS", "Followed", "other_terms", "outcome_of", "unknown_status", "went_modifying"]

@@ -37,6 +37,7 @@ from .._layout import NANOS_PER_SECOND
 from ._gtt_calls import CallKind, CallResult, GttCalls
 from ._gtt_confirm import Pending, Stage
 from ._gtt_follow import GttFollower
+from ._gtt_followed import went_modifying
 from ._gtt_reads import GttReader
 from ._gtt_send_confirm import NOT_FOUND_NOTE, REPLACED_NOTE, Confirmations
 from ._gtt_types import GttAction, GttAnswer, GttAnswerKind, GttRequest
@@ -233,7 +234,11 @@ class GttSender(Confirmations):
 
     def _known(self, request: GttRequest) -> GttBinding | None:
         """The journal's GTT a modify or cancel is of, when the broker still holds it;
-        else the request is answered now: nothing is left to change."""
+        else the request is answered now: nothing is left to change. A modify of a GTT the
+        journal shows gone or fired with that modify under way when it went (a restart's
+        settle of the modify the crash caught, `went_modifying`) may have reached the broker
+        first: the follower judges the GTT by its terms too (`GttFollower.may_hold`; the
+        review of unit N5d, round 4)."""
         gtt = None if request.seq is None else self._journal.gtt(request.seq)
         held = gtt is not None and gtt.trigger_id is not None and not gtt.state.terminal
         if held and gtt is not None and gtt.state is not GttState.TRIGGERED:
@@ -241,6 +246,11 @@ class GttSender(Confirmations):
         state = "not in the journal" if gtt is None else gtt.state.value
         fired = gtt is not None and gtt.state in (GttState.TRIGGERED, GttState.FIRED)
         if request.action is GttAction.MODIFY:
+            states = [] if gtt is None else self._journal.gtt_states(gtt.seq)
+            if gtt is not None and went_modifying([state for state, _, _ in states]):
+                # A restart's settle of the modify the crash caught under way, which may
+                # have reached the broker before the GTT fired: it may hold either terms.
+                self._follower.may_hold(gtt.seq, request.terms)
             kind = GttAnswerKind.MODIFY_REFUSED
         else:
             ended = gtt is not None and gtt.state.terminal

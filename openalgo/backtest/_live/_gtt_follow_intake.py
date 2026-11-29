@@ -15,6 +15,7 @@ import datetime as dt
 from collections.abc import Sequence
 
 from ._carry_start import CarriedReference
+from ._gtt_follow_unanswered import under_way
 from ._gtt_followed import Followed
 from ._gtt_reads import BookRead, GttReader, LegKey
 from ._gtt_units import Reference, References
@@ -29,6 +30,14 @@ CHILD_BOUND_NOTE = (
 )
 
 
+#: The journal's note of a stop GTT place the crash caught under way that the start found
+#: fired with its child (`FollowerIntake.bind_child`, `_restart_unanswered`).
+UNANSWERED_FIRED_NOTE = (
+    "its place reached the broker before the crash, its answer lost, and it fired while no "
+    "session ran: its child is order {order_id}, its trigger ID not known"
+)
+
+
 class FollowerIntake:
     """The follower's intake (module docstring), mixed into `_gtt_follow.GttFollower`,
     which holds the reader, the journal, the GTTs followed, their references, the GTTs a
@@ -40,6 +49,7 @@ class FollowerIntake:
     _followed: dict[int, Followed]
     _references: References
     _held: set[int]
+    _unanswered: list[GttBinding]
     _asked: bool
     _next_read_ns: int
     _book_every_ns: int
@@ -72,11 +82,14 @@ class FollowerIntake:
         read of its leg showed exactly the session's units (`held_at_start`). A same-day
         restart gives the references of the day's saves the same way
         (`_restart_references`), each with the session's own units on the leg then
-        (`CarriedReference.own`)."""
+        (`CarriedReference.own`). A stop GTT of `day` whose place the journal shows under
+        way (bound to no trigger ID) is judged by the first read of the GTT book too, which
+        is then read at once (`_gtt_follow_unanswered`)."""
         gtts = [gtt for gtt in self._journal.open_gtts() if not self._resolved(gtt, day)]
         for gtt in gtts:
             if gtt.trigger_id is not None:
                 self._followed[gtt.seq] = Followed(gtt, active_ns=self._last_change(gtt))
+        self._unanswered = [gtt for gtt in gtts if under_way(gtt, day)]
         for reference in carried:
             leg, read_ns = reference.leg, reference.read_ns
             self._references.take(leg, reference.units, reference.own, read_ns)
@@ -87,7 +100,7 @@ class FollowerIntake:
             for later in gtts:
                 if _leg_of(later) == leg and later.recorded_ns > read_ns:
                     self._references.pin(later.seq, leg)
-        self._asked = bool(self._followed)
+        self._asked = bool(self._followed or self._unanswered)
 
     def _resolved(self, gtt: GttBinding, day: dt.date | None) -> bool:
         """Whether `gtt`, triggered in the journal with its child bound on `day`, is
@@ -218,8 +231,15 @@ class FollowerIntake:
         """Bind the child the follower found for GTT `seq` as the kernel's order
         `kernel_order`, and note the GTT fired (`inbox`'s `BindGttChild`). A GTT the journal
         shows fired with this child bound already (a same-day restart's, bound before the
-        session stopped: `_session_restore_gtts`) is left as it is. Raises JournalError as
-        `Journal.bind_gtt_child` does."""
+        session stopped: `_session_restore_gtts`) is left as it is. One bound to no trigger
+        ID is a place the crash caught under way that the start found fired with this child
+        (`_restart_unanswered`): its child is bound and it is noted fired in one write
+        (`Journal.fire_unanswered`). Raises JournalError as `Journal.bind_gtt_child` does."""
+        gtt = self._journal.gtt(seq)
+        if gtt is not None and gtt.trigger_id is None:
+            note = UNANSWERED_FIRED_NOTE.format(order_id=order_id)
+            self._journal.fire_unanswered(seq, order_id, kernel_order, note=note)
+            return
         self._journal.bind_gtt_child(seq, order_id, kernel_order)
         gtt = self._journal.gtt(seq)
         if gtt is not None and gtt.state is GttState.FIRED:
@@ -231,4 +251,4 @@ def _leg_of(gtt: GttBinding) -> LegKey:
     return gtt.symbol, gtt.exchange, gtt.product
 
 
-__all__ = ["CHILD_BOUND_NOTE", "FollowerIntake"]
+__all__ = ["CHILD_BOUND_NOTE", "UNANSWERED_FIRED_NOTE", "FollowerIntake"]

@@ -23,7 +23,11 @@ its stop is named in an alert or a line are read from the kernel's GTTs of the p
   the GTT follower last found gone from the book or not told apart (`_gone`: its latest
   finding in flight or a mismatch, which the kernel still holds resting) called confirmed
   while that stands (the review of unit N5d, round 3: a start's line named a carried stop
-  GTT confirmed that the start's own read had found gone).
+  GTT confirmed that the start's own read had found gone). The unprotected windows count
+  the units of either as uncovered, with its reason (`gtt_untold`; the review of unit N5d,
+  round 4: a next day whose start could not tell its place under way was summed as 2 s
+  unprotected in a session with no stop at the broker), while the supervisor's cover,
+  which keeps a second stop from being placed beside it, still counts them.
 - **Guarded**: the leg was given a stop GTT, resting, ended or fired.
 - **Waiting**: a stop GTT's place or modify waits for its answer; **cancelling**: a stop
   GTT's cancel does.
@@ -48,6 +52,10 @@ CANCEL_PENDING = "CancelPending"
 #: The GTT follower's findings of a stop GTT the kernel still holds resting that say it
 #: went from the book or cannot be told apart (`_gone`).
 _MAY_BE_GONE = frozenset({GttEvent.IN_FLIGHT, GttEvent.MISMATCH})
+#: The unprotected windows' reasons of a leg covered only by a stop GTT a restart could not
+#: tell, or by one the follower last found gone (`gtt_untold`).
+STOP_GTT_UNTOLD = "stop GTT the restart could not tell"
+STOP_GTT_GONE = "stop GTT gone from the GTT book"
 #: What a carried leg whose stop GTT the close did not confirm asks of the operator.
 PLACE_GTT_BY_HAND = "place its stop GTT in OpenAlgo by hand before the next open"
 #: The same in a line of a leg left open, which the operator reads once the session ended:
@@ -138,6 +146,20 @@ def gtt_gone(trader: Any) -> bool:
     """Whether a stop GTT of the leg the stops supervisor counts as resting is one the
     follower last found gone or not told apart (`_gone`): no line calls it confirmed."""
     return any(_gone(trader, gtt) for gtt in resting_gtts(trader))
+
+
+def gtt_untold(trader: Any) -> tuple[int, str]:
+    """The units of the leg's stop GTTs the supervisor counts as resting that no line
+    calls confirmed, one a restart could not tell or one the follower last found gone, and
+    the reason of the unprotected window they leave ("" for none; module docstring)."""
+    if not stop_gtt(trader):
+        return 0, ""
+    resting = resting_gtts(trader)
+    unsettled = [gtt for gtt in resting if _unsettled(trader, gtt)]
+    gone = [gtt for gtt in resting if _gone(trader, gtt) and not _unsettled(trader, gtt)]
+    units = sum(round(gtt["quantity_units"]) for gtt in (*unsettled, *gone))
+    reason = STOP_GTT_UNTOLD if unsettled else STOP_GTT_GONE if gone else ""
+    return units, reason
 
 
 def gtt_waiting(trader: Any) -> bool:
@@ -259,6 +281,8 @@ __all__ = [
     "PLACE_GTT_BY_HAND",
     "REQUESTED",
     "RESTING",
+    "STOP_GTT_GONE",
+    "STOP_GTT_UNTOLD",
     "gtt_cancelling",
     "gtt_cover",
     "gtt_gone",
@@ -266,6 +290,7 @@ __all__ = [
     "gtt_trigger_id",
     "gtt_unconfirmed",
     "gtt_unsettled",
+    "gtt_untold",
     "gtt_waiting",
     "gtt_words",
     "overnight",

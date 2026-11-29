@@ -314,7 +314,8 @@ def _after(session: Any, trader: Trader, leg: LegStart, settles: list[Any]) -> N
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).
-        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_states)
+        fired = {place.seq: place.order_id for place in leg.fired_places}
+        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_states, fired)
     units = trader.open_units()
     if units == 0:
         return

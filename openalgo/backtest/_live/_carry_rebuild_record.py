@@ -8,8 +8,10 @@ lead's ruling N5c-2), split from it so each module keeps one job.
   resting at the broker as a GTT (`resting_gtt_orders`) is no order working here: it moves
   the leg only by firing, which the reference is there to judge (the review of unit N5d,
   round 3: a `validity="gtt"` entry that fires while no session runs is then the
-  strategy's, its rise from the reference by its units). With none, a stop GTT gone from
-  the next start's book is a mismatch, as for any record without one.
+  strategy's, its rise from the reference by its units); nor is an order the save holds as
+  not sent, which never reached the broker (the review of unit N5d, round 4: an exit that
+  waited for a cut of the stop GTT the crash caught, whose GTT then fired). With none, a
+  stop GTT gone from the next start's book is a mismatch, as for any record without one.
 - **Each carried GTT that reference confirms**: the journal's state history shows a read
   of the GTT book found it resting at the reference's read, so it had not fired then (the
   lead's ruling N5d-1: its current state, triggered once the session found it gone after
@@ -81,6 +83,17 @@ def resting_gtt_orders(engine: Any, product: str) -> set[int]:
     }
 
 
+def quiet_orders(engine: Any, saved: Any, pairs: Mapping[int, int]) -> set[int]:
+    """The kernel orders of `engine` (the rebuilt session) that cannot have filled after the
+    save's read though they work in the kernel, which the leg's reference stands beside
+    (module docstring): the strategy's GTT orders resting at the broker as GTTs
+    (`resting_gtt_orders`), and the orders `saved` (a `_session_saved.Saved`) holds as not
+    sent, which never reached the broker (`pairs` maps the save's kernel orders to the
+    rebuilt session's)."""
+    unsent = {new for old, new in pairs.items() if not saved.sent.get(old, False)}
+    return resting_gtt_orders(engine, saved.product) | unsent
+
+
 def _reference(
     state: Mapping[str, Any],
     carried: Mapping[str, Any],
@@ -129,4 +142,4 @@ def _confirmed(row: GttBinding, read_ns: int | None, journal: Journal) -> bool:
     return bool(before) and before[-1] is GttState.ACTIVE
 
 
-__all__ = ["NOT_CONFIRMED", "add_record_parts", "resting_gtt_orders"]
+__all__ = ["NOT_CONFIRMED", "add_record_parts", "quiet_orders", "resting_gtt_orders"]

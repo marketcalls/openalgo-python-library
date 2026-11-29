@@ -4,7 +4,8 @@ and the child order of one that fired found in the order book. Each finding is a
 outcome posted to the loop (`_gtt_types.GttOutcome`, as `inbox.GttNews`, by
 `_gtt_outcomes`), and the journal notes each state. What it takes in from the GTT calls,
 the worker and the session (the journal's GTTs at a start, references, GTTs handed over,
-held or forgotten, a child bound) is `_gtt_follow_intake`'s.
+held or forgotten, a child bound) is `_gtt_follow_intake`'s; a stop GTT place a crash
+caught under way, judged by a restart's first read, `_gtt_follow_unanswered`'s.
 
 **When it reads** (3.1): after every GTT call (the calls' confirmations, `_gtt_send`, whose
 reads it judges too: `observe`); every `GTT_BOOK_EVERY_S` while the market is open and a
@@ -42,10 +43,13 @@ whose orders today's books do not hold: 4.3); otherwise the order
 book is read every `CHILD_READ_EVERY_S` for `CHILD_SEARCH_S`: one candidate is the child
 (TRIGGERED), several a MISMATCH naming them, never a guess. A GTT taken over after the
 replace of a modify that cannot be told is looked for by both sets of terms (the lead's
-ruling N3b-0 (a): `Followed.also`). None by then: the GTT book is read once more (still
-resting: RESTING), then the leg's units read with it against the GTT's reference say
-(`_gtt_units.judge`) whether it fired with the child missed (CHILD_MISSED, priced from the
-trade book or at the limit of the terms it fired on, flagged), ended outside the session
+ruling N3b-0 (a): `Followed.also`), and so is one whose modify a restart hands while the
+journal shows it went from the book with that modify under way (`_gtt_send`). None by
+then: the GTT book is read once more (still resting: RESTING), then the leg's units read
+with it against the GTT's reference say (`_gtt_units.judge`) whether it fired with the
+child missed (CHILD_MISSED, priced from the trade book or at the limit of the terms it
+fired on, flagged: the limit the book's triggered row shows when it is readable, the
+review of unit N5d, round 4), ended outside the session
 (ENDED_OUTSIDE; never for a row that says triggered: MISMATCH), or cannot be told
 (MISMATCH). A GTT with no reference (no settled read of its leg made by this process when
 it could not have fired) is a MISMATCH. A read made while the session's own fills on the
@@ -74,12 +78,13 @@ from .._series import ist_time
 from ._gtt_book import GttRow, Seen
 from ._gtt_child import CHILD_READ_EVERY_S, CHILD_SEARCH_S, child_candidates
 from ._gtt_follow_intake import FollowerIntake
+from ._gtt_follow_unanswered import UnansweredPlaces
 from ._gtt_followed import ENDINGS, Followed, other_terms, unknown_status
 from ._gtt_outcomes import GttOutcomes
 from ._gtt_reads import BookRead, GttReader, LegKey
 from ._gtt_types import GttBookSeen, GttEvent
 from ._gtt_units import LegUnits, References, judge
-from ._journal_gtt_rows import GttState, GttTerms
+from ._journal_gtt_rows import GttBinding, GttState, GttTerms
 from ._types import LOGGER_NAME, AlertKind, AlertsLike, Now, OrderUpdate
 from .inbox import Message
 from .journal import Journal
@@ -94,7 +99,7 @@ RESTING_AGAIN_NOTE = "a read shows it resting again: it was left out of an earli
 _NS = NANOS_PER_SECOND
 
 
-class GttFollower(FollowerIntake):
+class GttFollower(FollowerIntake, UnansweredPlaces):
     """The follower (module docstring). `reader` makes the reads, `journal` is handle W,
     `post` puts a message on the loop's inbox, `alerts` the session's; `now` gives UTC
     nanoseconds; `market_open(now_ns)` says whether the market is open (None: never, so
@@ -122,6 +127,7 @@ class GttFollower(FollowerIntake):
         self._references = References()
         self._outcomes = GttOutcomes(journal, post, self._followed, self._references, now)
         self._held: set[int] = set()
+        self._unanswered: list[GttBinding] = []
         self._asked = False
         self._next_read_ns = 0
         self._book_every_ns = round(GTT_BOOK_EVERY_S * _NS)
@@ -134,8 +140,10 @@ class GttFollower(FollowerIntake):
         return judge(terms, self._references.of(seq), read, leg, also)
 
     def legs(self) -> set[LegKey]:
-        """The legs of the GTTs followed, whose units a GTT book read reads first."""
-        return {followed.leg for followed in self._followed.values()}
+        """The legs of the GTTs followed, and of the stop GTT places under way the first
+        read judges (`_gtt_follow_unanswered`), whose units a GTT book read reads first."""
+        legs = {followed.leg for followed in self._followed.values()}
+        return legs | {(g.symbol, g.exchange, g.product) for g in self._unanswered}
 
     def ask(self) -> None:
         """Read the GTT book at the next step (after a GTT call the broker refused)."""
@@ -172,7 +180,7 @@ class GttFollower(FollowerIntake):
 
     def due(self) -> None:
         """Read what is due (module docstring) and judge it."""
-        if self._busy() or not self._followed:
+        if self._busy() or not (self._followed or self._unanswered):
             return
         now = self._now()
         periodic = (
@@ -199,6 +207,8 @@ class GttFollower(FollowerIntake):
         self._references.take_read(read)
         if read.rows is None:
             return
+        # Before the GTTs followed: a place it binds is judged by this read with them.
+        self.settle_unanswered(read)
         for followed in list(self._followed.values()):
             if followed.gtt.trigger_id is None:
                 continue
@@ -302,12 +312,13 @@ class GttFollower(FollowerIntake):
             return
         gtt = followed.gtt
         found = self.units_of(gtt.seq, followed.leg, gtt.terms, read, followed.also)
+        fired = row if row is not None and row.seen is Seen.TRIGGERED else None
         self._outcomes.gone(
             followed,
             found,
             waited_out=read.waited_out(followed.leg, since_ns),
             trades=self._reader.trade_book,
-            triggered=row is not None and row.seen is Seen.TRIGGERED,
+            fired=fired,
         )
 
     def taken(self, order_id: str) -> bool:
