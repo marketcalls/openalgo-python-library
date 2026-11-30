@@ -45,25 +45,36 @@ SYMBOLS_ROW_STATES = "so a 'symbols' row must state"
 # ---- what each run says in its place --------------------------------------------------------
 
 #: The keywords of an Instrument a run is given with instrument=, as the run's advice
-#: (`RUN_ADVICE`) names them, and where Instrument is imported from. bt.live's refusal of
-#: a stock future or option (`_live._plan_stock`) says the same words, with
-#: `PHYSICAL_SETTLEMENT` and `DELIVERY_EXIT`; test_reference_run_advice pins that.
+#: (`RUN_ADVICE`) names them, and where Instrument is imported from. The advice is every
+#: reference message's in a backtest, so it names what any contract needs (review round 1
+#: of unit N5f, finding 1): left out, `multiplier` is 1, which makes an MCX contract quoted
+#: for another unit than it trades in (GOLD: traded per kg, quoted per 10 grams, 100) gain
+#: or lose that many times too little.
 INSTRUMENT_KEYWORDS = (
-    "symbol=..., exchange=..., kind=..., underlying=..., expiry=..., lot_size=..., tick_size=..."
+    "symbol=..., exchange=..., kind=..., underlying=..., expiry=..., lot_size=..., "
+    "tick_size=..., multiplier=..."
 )
 INSTRUMENT_FROM = "(Instrument from openalgo.backtest.reference)"
-#: The keyword a stock future or option adds, and why: without it the contract is settled
-#: in cash at expiry.
+#: What a multiplier is (`reference.instruments`): per unit of quantity, never per lot.
+MULTIPLIER_UNIT = "multiplier is the rupees of a one-rupee move per unit of quantity"
+#: The keywords an option adds: `Instrument` refuses an option without them.
+OPTION_KEYWORDS = "strike=... and option_type=..."
+#: The keyword a contract settled by delivery adds, and why (`_positional_exit`): without
+#: it a future is settled in cash at expiry.
 PHYSICAL_SETTLEMENT = 'settlement="physical"'
 DELIVERY_EXIT = (
-    "a stock future or option settles by delivery, so the engine exits it at the square-off "
-    "of its last trading day"
+    "the engine exits such a contract at the square-off of its last trading day (an MCX "
+    "future: of the trading day before its tender period)"
+)
+DELIVERY_ADVICE = (
+    "a contract settled by delivery (a stock future or option, an MCX delivery future) "
+    f"takes {PHYSICAL_SETTLEMENT}: {DELIVERY_EXIT}"
 )
 #: What a `bt.backtest` run says in place of `HOW_TO_SUPPLY`: pass the instrument itself.
 RUN_ADVICE = (
     f"Pass the instrument to the run with instrument=Instrument({INSTRUMENT_KEYWORDS}) "
-    f"{INSTRUMENT_FROM}, and {PHYSICAL_SETTLEMENT} for a stock future or option: "
-    f"{DELIVERY_EXIT}."
+    f"{INSTRUMENT_FROM}, where {MULTIPLIER_UNIT}; an option also takes {OPTION_KEYWORDS}, "
+    f"and {DELIVERY_ADVICE}."
 )
 #: What a `bt.live` run says in its place: it takes no instrument= and no calendar=
 #: (`_live._plan_args.NOT_LIVE`), so a newer openalgo is the only source it reads.
@@ -124,6 +135,7 @@ RUN_WORDS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
 
 __all__ = [
     "BACKTEST",
+    "DELIVERY_ADVICE",
     "DELIVERY_EXIT",
     "HOLIDAY_LIST_ADVICE",
     "HOW_TO_SUPPLY",
@@ -131,6 +143,8 @@ __all__ = [
     "INSTRUMENT_KEYWORDS",
     "LIVE",
     "LIVE_ADVICE",
+    "MULTIPLIER_UNIT",
+    "OPTION_KEYWORDS",
     "PAST_AS_OF_ADVICE",
     "PHYSICAL_SETTLEMENT",
     "RUN_ADVICE",

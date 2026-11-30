@@ -361,18 +361,24 @@ def _refusal(underlying: str, exchange: str, start: dt.date) -> str:
 
 def test_an_mcx_underlying_without_instrument_says_to_pass_each_contract():
     # The built-in reference tables have no MCX expiry rules, so the run cannot list
-    # CRUDEOIL's monthly contracts on its own.
+    # CRUDEOIL's monthly contracts on its own. Review round 1 of unit N5f, finding 1: an
+    # MCX contract quoted for another unit than it trades in needs its multiplier (GOLD:
+    # 100), and one settled by delivery its settlement.
     message = _refusal("CRUDEOIL", "MCX", dt.date(2026, 10, 1))
-    assert message.startswith(
+    assert message == (
         "CRUDEOIL futures on MCX without instrument= is not supported in this version: "
         "the reference tables have no expiry rule for CRUDEOIL on MCX, so pass every "
-        "contract the run trades with instrument="
+        "contract the run trades with instrument=, each with its own expiry, lot size, tick "
+        'size and multiplier, for example bt.backtest(Strategy, ..., instrument={"'
+        'CRUDEOIL18NOV26FUT": Instrument(symbol="CRUDEOIL18NOV26FUT", exchange="MCX", '
+        'kind="future", underlying="CRUDEOIL", expiry=datetime.date(2026, 11, 18), '
+        "lot_size=..., tick_size=..., multiplier=...), ...}), with Instrument from "
+        "openalgo.backtest.reference, where multiplier is the rupees of a one-rupee move per "
+        "unit of quantity; a contract settled by delivery (a stock future or option, an MCX "
+        'delivery future) takes settlement="physical": the engine exits such a contract at '
+        "the square-off of its last trading day (an MCX future: of the trading day before "
+        "its tender period)"
     )
-    assert (
-        'bt.backtest(Strategy, ..., instrument={"CRUDEOIL18NOV26FUT": Instrument('
-        'symbol="CRUDEOIL18NOV26FUT", exchange="MCX", kind="future", underlying="CRUDEOIL", '
-        "expiry=datetime.date(2026, 11, 18), lot_size=..., tick_size=...), ...})"
-    ) in message
 
 
 def test_an_underlying_whose_rules_miss_the_run_dates_says_which_dates_they_cover():

@@ -23,7 +23,7 @@ from ._instruments import given_instruments
 from ._messages import unsupported
 from .errors import ConfigError, ReferenceDataError
 from .reference import Instrument, SymbolError, format_symbol, parse_symbol
-from .reference._run_words import PHYSICAL_SETTLEMENT
+from .reference._run_words import DELIVERY_ADVICE, MULTIPLIER_UNIT, PHYSICAL_SETTLEMENT
 
 # Calendar days past the run's end for which the reference tables are asked for
 # contracts: a monthly contract expires within about five weeks of any date, and the
@@ -88,26 +88,28 @@ def _no_expiry_rule(name: str, exchange: str) -> str:
     symbol = format_symbol(name, EXAMPLE_EXPIRY)
     expiry = f"datetime.date({EXAMPLE_EXPIRY.year}, {EXAMPLE_EXPIRY.month}, {EXAMPLE_EXPIRY.day})"
     # On NFO and BFO the tables have an expiry rule for every index, so this underlying
-    # is a stock, whose futures settle by delivery (`settlement.csv`).
+    # is a stock, whose futures settle by delivery (`settlement.csv`) and are quoted for
+    # the unit traded. Elsewhere (MCX, for one) a contract may be quoted for another unit
+    # than it trades in, and may settle by delivery (review round 1 of unit N5f, finding 1).
     stock = exchange in STOCK_FUTURE_EXCHANGES
-    settlement = f", {PHYSICAL_SETTLEMENT}" if stock else ""
+    terms = f", {PHYSICAL_SETTLEMENT}" if stock else ", multiplier=..."
     example = (
         f'bt.backtest(Strategy, ..., instrument={{"{symbol}": Instrument(symbol="{symbol}", '
         f'exchange="{exchange}", kind="future", underlying="{name}", expiry={expiry}, '
-        f"lot_size=..., tick_size=...{settlement}), ...}})"
+        f"lot_size=..., tick_size=...{terms}), ...}})"
     )
+    sizes = "lot size and tick size" if stock else "lot size, tick size and multiplier"
     why = (
         f": a stock future settles by delivery, and {PHYSICAL_SETTLEMENT} has the engine exit "
         "it at the square-off of its last trading day instead of settling it in cash at expiry"
         if stock
-        else ""
+        else f", where {MULTIPLIER_UNIT}; {DELIVERY_ADVICE}"
     )
     return unsupported(
         f"{name} futures on {exchange} without instrument=",
         f"the reference tables have no expiry rule for {name} on {exchange}, so pass every "
-        "contract the run trades with instrument=, each with its own expiry, lot size and "
-        f"tick size, for example {example}, with Instrument from openalgo.backtest.reference"
-        f"{why}",
+        f"contract the run trades with instrument=, each with its own expiry, {sizes}, for "
+        f"example {example}, with Instrument from openalgo.backtest.reference{why}",
     )
 
 
