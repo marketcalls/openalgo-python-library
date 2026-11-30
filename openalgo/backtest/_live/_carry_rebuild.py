@@ -23,15 +23,16 @@ with why it was not.
 
 **The record.** The kernel's carried state with what a close's record adds
 (`_carry_rebuild_record`: the leg's reference of the broker's units from the save's last
-reconciliation read when it still holds, the carried GTTs it confirms, and the journal's
-GTT each carried GTT is bound to, by the save's bindings and the day's GTTs by kernel id).
-A GTT that fired before the session stopped is not carried, and `write` ends its journal
-GTT. Under `REBUILT_KEY`: when the session stopped (the latest of its save and the
-journal's updates read), when it last saved, how many updates were applied and the words
-of those named. The strategy's `self.state` is the last it saved, its version id the one
-its session of that day started with. `write` writes it; `Rebuilt.opening` names each order
-that opens or adds that still worked when the session stopped, which the start judges
-against the books (`_carry_unrecorded`).
+reconciliation read when it still holds, which orders that cannot have moved the leg after
+it leave standing; the carried GTTs it confirms; the journal's GTT each carried GTT is bound
+to, by the save's bindings and the day's GTTs by kernel id; and the terms the broker may
+hold for a GTT whose cut was under way). A GTT that fired before the session stopped is
+not carried, and `write` ends its journal GTT. Under `REBUILT_KEY`: when the session
+stopped (the latest of its save and the journal's updates read), when it last saved, how
+many updates were applied and the words of those named. The strategy's `self.state` is the
+last it saved, its version id the one its session of that day started with. `write` writes
+it; `Rebuilt.opening` names each order that opens or adds that still worked when the
+session stopped, which the start judges against the books (`_carry_unrecorded`).
 
 **Refused** (`LiveError`, the words naming what and what to do): a save that cannot be read
 or names no instruments (one an earlier version wrote), one of another instrument than the
@@ -56,8 +57,11 @@ from .._market import market_settings
 from .._series import ist_time
 from ..calendar import Calendar
 from ..errors import ConfigError, LiveError
-from ._carry_rebuild_gtts import GttContext, NamedWords, apply, unsent
-from ._carry_rebuild_record import add_record_parts
+from ._carry_books import BookReads
+from ._carry_fired import fired_after_save
+from ._carry_rebuild_gtts import GttContext, apply, cut_units, unsent
+from ._carry_rebuild_record import add_record_parts, quiet_orders
+from ._carry_rebuild_words import NamedWords
 from ._carry_start import BINDINGS_KEY
 from ._fill_ledger import FillLedger
 from ._journal_gtt_rows import GttState
@@ -78,6 +82,12 @@ FIRED_BEFORE_STOP = (
     "fired before the session stopped: the day-close record rebuilt after the stop carries "
     "the position without it"
 )
+#: The journal's note of a stop GTT whose fire (its child unbound) the rebuild applied by
+#: the leg's fall (`_carry_rebuild_gtts`, the lead's ruling N5d-1), as `write` ends it.
+FELL_AFTER_SAVE = (
+    "fired before the session stopped, its child not recorded: the day-close record rebuilt "
+    "after the stop records its units at its limit, flagged price_unverified"
+)
 
 
 @dataclass(frozen=True)
@@ -89,7 +99,8 @@ class Rebuilt:
     `self.state` and version id, the words of each order that opens or adds and still
     worked when the session stopped (`opening`: it may have filled after the stop, which
     the journal cannot tell), and the journal's GTTs (their `seq`) that fired before the
-    session stopped (`fired`): the record leaves them out, and `write` ends them."""
+    session stopped (`fired`): the record leaves them out, and `write` ends them, as it
+    ends those whose fire by the leg's fall after the save the rebuild applied (`fell`)."""
 
     name: str
     day: dt.date
@@ -102,6 +113,7 @@ class Rebuilt:
     version_id: str = ""
     opening: tuple[str, ...] = ()
     fired: tuple[int, ...] = ()
+    fell: tuple[int, ...] = ()
 
     @property
     def units(self) -> int:
@@ -135,23 +147,25 @@ class _Orders:
 
 
 def rebuild(
-    journal: Journal, spec: Any, day: dt.date, today: dt.date, calendar: Calendar
+    journal: Journal,
+    spec: Any,
+    day: dt.date,
+    today: dt.date,
+    calendar: Calendar,
+    books: BookReads | None = None,
 ) -> Rebuilt:
     """Rebuild strategy `spec`'s (a `_plan_strategies.StrategySpec`) session of `day`, which
     stopped without its day-close record, for the start of `today`, from what `journal`
-    holds (module docstring); `write` writes its record. Raises LiveError for what is
-    refused, and JournalError when the journal cannot be read."""
+    holds (module docstring), with the start's reads of the broker's `books` (None: none
+    read), by which a stop GTT that fired after the save with its child not recorded is
+    applied (`_carry_rebuild_gtts`); `write` writes its record. Raises LiveError for what
+    is refused, and JournalError when the journal cannot be read."""
     name = spec.name
     found = journal.rms_saved(name, day=day)
     if found is None:
         raise LiveError(f"{name}: no save of its session of {day} is in the journal")
     saved = read_saved(found.state, name, spec.product)
-    instruments = found.state.get(KERNEL_INSTRUMENTS_KEY)
-    if not instruments:
-        raise LiveError(
-            f"{name}: its save of {day} names no instruments (an earlier version of openalgo "
-            "wrote it), so what it holds cannot be rebuilt"
-        )
+    instruments = _instruments(found.state, name, day)
     rows = journal_rows(journal, name, day, saved.bindings)
     days = (day, today)
     views = _gtt_views(_engine(spec, day, saved, instruments, calendar), saved, days, name)
@@ -159,18 +173,17 @@ def rebuild(
     pairs = _restore(engine, saved, days, unsent(views, rows), name)
     tick = float(instruments[INSTRUMENT]["tick_size"])
     orders = _orders(engine, saved, pairs, journal, day, tick)
-    gtts = apply(engine, views, rows, GttContext(journal, tick, orders.handled))
-    if gtts.unaccounted:
-        raise LiveError(
-            f"{name}: its session of {day} stopped without its day-close record, and what "
-            f"the journal holds after its last save cannot be accounted for: "
-            f"{'; '.join(gtts.unaccounted)}"
-        )
+    cuts = cut_units(views, rows)
+    fell, flags = fired_after_save(spec, journal, days, rows, books, calendar, cuts)
+    context = GttContext(journal, tick, orders.handled, fell, flags, found.saved_ns)
+    gtts = apply(engine, views, rows, context)
+    _refuse_unaccounted(name, day, gtts.unaccounted)
     working = set(call(engine.working_orders))
-    opening = _opening(saved, pairs, working)
+    opening = (*_opening(saved, pairs, working), *gtts.opening)
+    quiet = quiet_orders(engine, saved, pairs, journal)
     call(engine.stop_session)
     carried = dict(call(engine.carried_state))
-    add_record_parts(carried, rows, found.state, journal, day, working)
+    add_record_parts(carried, rows, found.state, journal, day, working - quiet, gtts.may_hold)
     kept = journal.user_state(name)
     versions = [v for v in journal.versions(day=day) if v.strategy == name]
     rebuilt = Rebuilt(
@@ -185,14 +198,43 @@ def rebuild(
         version_id=versions[-1].version_id if versions else spec.version.version_id,
         opening=opening,
         fired=tuple(gtts.fired),
+        fell=tuple(gtts.fell),
     )
-    carried[REBUILT_KEY] = {
+    carried[REBUILT_KEY] = _account(rebuilt)
+    return rebuilt
+
+
+def _refuse_unaccounted(name: str, day: dt.date, unaccounted: Sequence[str]) -> None:
+    """Raise LiveError for what strategy `name`'s rebuild of `day` left `unaccounted`."""
+    if unaccounted:
+        raise LiveError(
+            f"{name}: its session of {day} stopped without its day-close record, and what "
+            f"the journal holds after its last save cannot be accounted for: "
+            f"{'; '.join(unaccounted)}"
+        )
+
+
+def _account(rebuilt: Rebuilt) -> dict[str, Any]:
+    """The record's account of its rebuild, under `REBUILT_KEY` (module docstring, "The
+    record")."""
+    return {
         "stopped_ns": rebuilt.stopped_ns,
         "saved_ns": rebuilt.saved_ns,
         "updates": rebuilt.updates,
         "named": list(rebuilt.named),
     }
-    return rebuilt
+
+
+def _instruments(state: Mapping[str, Any], name: str, day: dt.date) -> Any:
+    """The instruments strategy `name`'s save of `day` (its `state`) names (module
+    docstring, "The session rebuilt"). Raises LiveError for a save that names none."""
+    instruments = state.get(KERNEL_INSTRUMENTS_KEY)
+    if not instruments:
+        raise LiveError(
+            f"{name}: its save of {day} names no instruments (an earlier version of openalgo "
+            "wrote it), so what it holds cannot be rebuilt"
+        )
+    return instruments
 
 
 def write(journal: Journal, rebuilt: Rebuilt) -> None:
@@ -210,6 +252,8 @@ def write(journal: Journal, rebuilt: Rebuilt) -> None:
     )
     for seq in rebuilt.fired:
         journal.set_gtt_state(seq, GttState.FIRED, note=FIRED_BEFORE_STOP)
+    for seq in rebuilt.fell:
+        journal.set_gtt_state(seq, GttState.FIRED, note=FELL_AFTER_SAVE)
 
 
 def _opening(saved: Saved, pairs: Mapping[int, int], working: set[int]) -> tuple[str, ...]:

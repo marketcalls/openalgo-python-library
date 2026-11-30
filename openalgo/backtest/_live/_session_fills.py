@@ -12,6 +12,18 @@ and a RECONCILE_MISMATCH alert sent.
 A closing order rejected on an instrument several strategies trade, by its REJECTED word,
 is taken by `_margin_reject` first (its word's fills before it): the venue map then takes
 the word, whose own rejection the kernel refuses as the race of an order ended already.
+
+A stop GTT's child cancelled at the broker, whoever cancelled it (the kernel itself after a
+base bar unfilled, or the trader's hand, who may have sold the leg too), makes the leg's
+exits wait for a comparison of a book read asked for now, before the kernel takes the word
+(`read_before_exits`; the review of unit N5d, round 5, finding 1, and the lead's ruling 1 of
+2026-11-30): the market exit the kernel then makes of what the child left
+(`gtt_child_unfilled`) goes through the exit guard against the broker's units, and nothing
+is sent for units the books show the account no longer holds; the comparisons then lock the
+strategy's entries as a mismatch, as for any sale by hand. A child cancelled while the leg
+is flat in the engine (a sale by hand adopted before the child was followed, which the
+kernel cancels as it follows it: the lead's ruling 5 of 2026-11-30) is named in an ERROR
+alert.
 Times are UTC nanoseconds, prices rupees, quantities units. Used by the loop only.
 """
 
@@ -27,7 +39,7 @@ from ._order_state import ENTRY_PURPOSES
 from ._session_records import fill_record
 from ._session_resolved import ResolutionNews, order_words
 from ._session_trader import Trader
-from ._types import AlertKind, OrderIntent, OrderStatus, OrderUpdate
+from ._types import AlertKind, OrderIntent, OrderStatus, OrderUpdate, Purpose
 
 #: The entry lock a fill the kernel refused sets on its strategy (16-session-design 6.2,
 #: decision 2: lock and alert, nothing sent to fix it).
@@ -50,6 +62,8 @@ class FillNews(ResolutionNews):
         kernel_order = trader.venue.kernel_order_of(update.order_id)
         if update.status is OrderStatus.REJECTED and kernel_order is not None:
             self._closing_rejected(trader, kernel_order, update)
+        if update.status is OrderStatus.CANCELLED and kernel_order is not None:
+            self._child_cancelled(trader, kernel_order, update)
         before = trader.open_units()
         # Read before the fill: the kernel names an order's flags while it works only.
         order_flags = (
@@ -98,6 +112,32 @@ class FillNews(ResolutionNews):
         if update.filled_quantity > trader.venue.filled(kernel_order):
             self.apply_update(trader, dataclasses.replace(update, status=OrderStatus.OPEN))
         margin.reject(trader, kernel_order, intent, update.rejection_reason or "no reason given")
+
+    def _child_cancelled(self, trader: Trader, kernel_order: int, update: OrderUpdate) -> None:
+        """A CANCELLED word of `trader`'s working order: for a stop GTT's child, whoever
+        asked the cancel, the leg's exits wait for a fresh read (module docstring)."""
+        known = None if trader.gtts is None else trader.gtts.gtt_of_child(kernel_order)
+        if known is None or known.purpose is not Purpose.STOP:
+            return
+        if kernel_order not in trader.working():
+            return
+        session = self._session
+        session.event(
+            "child_cancelled",
+            strategy=trader.name,
+            kernel_order=kernel_order,
+            order_id=update.order_id,
+            asked=trader.venue.changing(kernel_order),
+        )
+        session.reconcile.read_before_exits([trader.name])
+        if round(trader.open_units()) == 0:
+            session.alert(
+                AlertKind.ERROR,
+                f"{trader.name}: order {update.order_id}, the child of the stop GTT of "
+                f"{trader.symbol} {trader.exchange}, is cancelled: the strategy holds no "
+                "units for it to sell (a sale by hand took them), so it cannot take the "
+                "account short. Check the position in OpenAlgo",
+            )
 
     def _fill_alert(
         self,

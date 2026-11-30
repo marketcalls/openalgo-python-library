@@ -189,7 +189,12 @@ def test_a_restart_of_a_group_names_the_instrument_and_every_member_when_it_refu
     gone = judge_group(SBIN, {"A": 100, "B": 50}, 0, (), 0)
     assert gone.refusal == (
         "the journal holds 150 units of SBIN NSE for A and B together (A 100, B 50), "
-        "OpenAlgo's books show none and no trade explains it: check the account in OpenAlgo"
+        "OpenAlgo's books show none and no trade explains it. The restart cannot tell a "
+        "position book that lags from a position closed outside the session, so it resumes "
+        "none of the session's strategies: check the position, order and trade books in "
+        "OpenAlgo and start again once they show the position. If it was closed outside the "
+        "session, close the session's other positions too and start under another account "
+        "name (account=), since today's journal keeps the position"
     )
 
 

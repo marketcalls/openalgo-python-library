@@ -59,8 +59,7 @@ def test_a_sandbox_day_reads_as_a_title_and_one_line_per_figure():
     assert summary_text(A_GOOD_DAY) == (
         "Session of 2026-11-16 (IST): SANDBOX mode, broker zerodha\n"
         "Strategies  : ema_cross, orb\n"
-        "Trades      : 4 closed\n"
-        "Gross P&L   : Rs 1,250.00\n"
+        "Trades      : 4 closed, realized gross P&L Rs 1,250.00\n"
         "Charges     : Rs 182.40 (modelled)\n"
         "Net P&L     : Rs 1,067.60\n"
         "Slippage    : Rs 35.00 worse than the backtest\n"
@@ -75,10 +74,10 @@ def test_a_live_day_with_a_loss_that_ended_open_reads_so():
     assert summary_text(A_BAD_DAY) == (
         "Session of 2026-11-17 (IST): LIVE mode, broker angel\n"
         "Strategies  : orb\n"
-        "Trades      : 3 closed\n"
-        "Gross P&L   : Rs -1,234.50\n"
+        "Trades      : 3 closed, realized gross P&L Rs -1,234.50\n"
+        "Open P&L    : Rs 0.00, the positions still open, marked at their last price\n"
         "Charges     : Rs 210.75 (modelled)\n"
-        "Net P&L     : Rs -1,445.25\n"
+        "Net P&L     : Rs -1,445.25 (realized and open, less the charges)\n"
         "Slippage    : Rs 12.50 better than the backtest\n"
         "Rejected    : 2 orders\n"
         "Unprotected : 13 s without a stop at the broker\n"
@@ -126,13 +125,34 @@ def test_the_net_pnl_is_the_gross_pnl_less_the_modelled_charges():
 
 
 def test_rupees_use_indian_digit_grouping():
-    assert line(replace(A_GOOD_DAY, gross_pnl=1234567.891), "Gross P&L") == "Rs 12,34,567.89"
+    assert line(replace(A_GOOD_DAY, gross_pnl=1234567.891), "Trades") == (
+        "4 closed, realized gross P&L Rs 12,34,567.89"
+    )
 
 
 def test_a_pnl_that_rounds_to_zero_reads_without_a_minus_sign():
     # A loss of 0.004 rupees, less than half a paisa, with no charges: "Rs 0.00" twice.
     flat_day = replace(A_GOOD_DAY, gross_pnl=-0.004, charges=0.0)
-    assert (line(flat_day, "Gross P&L"), line(flat_day, "Net P&L")) == ("Rs 0.00", "Rs 0.00")
+    assert (line(flat_day, "Trades"), line(flat_day, "Net P&L")) == (
+        "4 closed, realized gross P&L Rs 0.00",
+        "Rs 0.00",
+    )
+
+
+def test_the_trades_line_gives_the_realized_pnl_and_the_open_positions_have_their_own_line():
+    # The lead's sandbox day (N5d-4 (b)): ITC bought at 307.80 and sold at 306.50, 1 share,
+    # a closed round trip of -1.30; SBIN, INFY and a NIFTY future carried, marked at
+    # 1,688.15 above their entries. The engine's gross P&L, open positions included, is
+    # -1.30 + 1,688.15 = 1,686.85, which the summary once named alone beside "1 closed".
+    day = replace(A_BAD_DAY, closed_trades=1, gross_pnl=1686.85, open_pnl=1688.15, charges=73.63)
+    lines = summary_text(day).splitlines()
+    assert lines[2:6] == [
+        "Trades      : 1 closed, realized gross P&L Rs -1.30",
+        "Open P&L    : Rs 1,688.15, the positions still open, marked at their last price",
+        "Charges     : Rs 73.63 (modelled)",
+        "Net P&L     : Rs 1,613.22 (realized and open, less the charges)",
+    ]
+    assert (day.realized_pnl, day.open_pnl) == (pytest.approx(-1.30), 1688.15)
 
 
 def test_slippage_with_no_fill_compared_reads_not_compared():

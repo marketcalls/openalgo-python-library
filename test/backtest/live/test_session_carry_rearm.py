@@ -22,6 +22,7 @@ import pytest
 from carry_samples import DAY1, DAY2, DAY3, CncKept, held, missed_day, on, to_day
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import MODES, calls, gtt_world
+from rearm_samples import named_sentence
 from session_samples import StopFlag, alerts
 
 from openalgo.backtest._live._result_build import session_result
@@ -109,13 +110,13 @@ def test_the_start_warns_of_the_leg_without_a_stop_until_the_open_and_names_it_i
     outcome = world.run(CncKept, **REARM)
 
     waits = "CncKept 10 SBIN NSE (CNC), stop 497.00: its day stop waits for the open"
-    assert f"Warning: {SENTENCE}" in world.lines
+    assert f"Warning: {named_sentence('CncKept')}" in world.lines
     assert f"Warning: {waits}" in world.lines
     assert (
         f"CncKept: continued from its day-close record of {DAY1}: 10 SBIN NSE, stop 497.00: "
         "its day stop waits for the open"
     ) in world.lines
-    assert {SENTENCE, waits} <= set(session_result(outcome).warnings)
+    assert {named_sentence("CncKept"), waits} <= set(session_result(outcome).warnings)
 
 
 @MODES

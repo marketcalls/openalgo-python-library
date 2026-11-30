@@ -161,6 +161,25 @@ class HeldRequests:
         orders = [request for held in self._held.values() for request in held]
         return orders + [request for held in self._held_gtts.values() for request in held]
 
+    def gtt_answered(self, trader: Any) -> None:
+        """A GTT answer of `trader` was applied to its kernel: each held GTT call its kernel
+        GTT no longer waits for (a place a bind-only settle answered,
+        `_reconcile_guard_gtt.bind_only`) is dropped now, so neither the release nor the
+        close names it."""
+        held = self._held_gtts.get(trader.name)
+        if not held:
+            return
+        waiting = [request for request in held if gtt_awaited(trader, request)]
+        for request in held:
+            if request not in waiting:
+                self._session.event(
+                    "gtt_dropped",
+                    strategy=trader.name,
+                    gtt=request.gtt_id,
+                    held=request.action.value,
+                )
+        self._held_gtts[trader.name] = waiting
+
     def _alert_held(self, name: str) -> None:
         """Alert each request held of strategy `name`, now that its leg is guarded."""
         for request in [*self._held.get(name, []), *self._held_gtts.get(name, [])]:

@@ -296,12 +296,9 @@ def test_a_child_not_found_at_once_is_looked_for_again_2_seconds_later(
     rig.worker.close()
 
 
-def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
-    make_fake_openalgo, tmp_path
-):
-    fake, rig, _ = world(make_fake_openalgo, tmp_path)
-    fake.clock.advance(1)
-    resting = fake.client().placeorder(
+def hand_sale(fake, price):
+    """A LIMIT sale of the leg's units by hand at `price`: its broker order ID."""
+    return fake.client().placeorder(
         strategy="manual",
         symbol="SBIN",
         action="SELL",
@@ -309,8 +306,17 @@ def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
         price_type="LIMIT",
         product="CNC",
         quantity=UNITS,
-        price=900.0,
+        price=price,
     )["orderid"]
+
+
+def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
+    make_fake_openalgo, tmp_path
+):
+    # The sale by hand has the child's very shape: a LIMIT for its units at its limit.
+    fake, rig, _ = world(make_fake_openalgo, tmp_path)
+    fake.clock.advance(1)
+    resting = hand_sale(fake, LIMIT)
     fake.trade("SBIN", "NSE", 790.0)
 
     news = rig.send(ReadGtts())
@@ -318,6 +324,21 @@ def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
     child = fake.orders()[-1].order_id
     assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.MISMATCH]
     assert set(outcomes(news)[-1].candidates) == {resting, child}
+    rig.worker.close()
+
+
+def test_of_two_orders_the_one_of_the_childs_very_shape_is_the_child(make_fake_openalgo, tmp_path):
+    # The sale by hand rests at 900.00, not at the child's limit (780.00): it is no child.
+    fake, rig, _ = world(make_fake_openalgo, tmp_path)
+    fake.clock.advance(1)
+    hand_sale(fake, 900.0)
+    fake.trade("SBIN", "NSE", 790.0)
+
+    news = rig.send(ReadGtts())
+
+    child = fake.orders()[-1].order_id
+    assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.TRIGGERED]
+    assert outcomes(news)[-1].order_id == child
     rig.worker.close()
 
 
@@ -459,9 +480,9 @@ def test_a_restart_does_not_judge_a_gtt_gone_unseen_by_a_day_one_reference(
 ):
     fake, rig, seq = world(make_fake_openalgo, tmp_path, history=False)
     rig.worker.close()
-    # After the session's close the stop fires and its child sells the 10 (789.00 is
-    # above its 780.00 limit); the next day the order and trade books hold neither.
-    fake.trade("SBIN", "NSE", 789.0)
+    # After the session's close the trader cancels the stop by hand and keeps the 10; the
+    # next day the book of active GTTs only shows it gone.
+    fake.set_gtt_status(FIRST_TRIGGER, "cancelled")
     fake.end_day()
     fake.clock.advance(24 * 60 * 60)
     restarted = GttRig(fake, tmp_path, day=NEXT_DAY)
@@ -469,12 +490,38 @@ def test_a_restart_does_not_judge_a_gtt_gone_unseen_by_a_day_one_reference(
     news = restarted.step_for(2.0, every_s=2.0) + until_settled(restarted)
 
     # The journal keeps no reference (`_gtt_units`), and no read of this process
-    # showed the stop resting: whether it fired cannot be told, and the journal keeps it
-    # triggered for the user to settle.
+    # showed the stop resting: whether it fired cannot be told while the account holds the
+    # leg, and the journal keeps it triggered for the user to settle.
     assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.MISMATCH]
     assert "no settled read of its leg's units" in outcomes(news)[-1].message
     with restarted.journal() as journal:
         assert journal.gtt(seq).state is GttState.TRIGGERED
+    restarted.worker.close()
+
+
+@SHAPES
+def test_a_later_day_takes_a_stop_gtt_gone_with_its_leg_flat_as_fired_with_no_reference(
+    make_fake_openalgo, tmp_path, history
+):
+    fake, rig, seq = world(make_fake_openalgo, tmp_path, history=history)
+    rig.worker.close()
+    # After the session's close the stop fires and its child sells the 10 (789.00 is
+    # above its 780.00 limit); the next day the order and trade books hold neither, and
+    # the account holds none of the leg (the lead's ruling 9 of 2026-11-30).
+    fake.trade("SBIN", "NSE", 789.0)
+    fake.end_day()
+    fake.clock.advance(24 * 60 * 60)
+    restarted = GttRig(fake, tmp_path, day=NEXT_DAY)
+
+    news = restarted.step_for(2.0, every_s=2.0) + until_settled(restarted)
+
+    # No reference judges it, yet the leg is flat at the broker with no order of it today:
+    # it fired with no child found, its 10 units at its 780.00 limit, flagged unverified.
+    assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.CHILD_MISSED]
+    missed = outcomes(news)[-1]
+    assert (missed.units, missed.price, missed.flags) == (10, 780.0, ("price_unverified",))
+    with restarted.journal() as journal:
+        assert journal.gtt(seq).state is GttState.FIRED
     restarted.worker.close()
 
 

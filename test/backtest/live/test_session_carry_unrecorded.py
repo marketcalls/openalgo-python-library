@@ -278,8 +278,8 @@ def test_a_crash_with_a_cnc_entry_working_refuses_the_next_start_once_it_filled(
         f"CncLimitEntry: its entry order {entry.order_id} (BUY 10 SBIN) still worked when its "
         f"session of {DAY1} stopped without its day-close record, and the books show 10 units "
         "where its last save and the journal's updates hold 0: the start cannot tell what that "
-        f"order filled after the stop from units of your own: {CHECK_BY_HAND}"
-        f"{own_units_words(10)}",
+        "order filled after the stop from units of your own; 10 SBIN NSE held with no stop at "
+        f"the broker: place a stop or close them: {CHECK_BY_HAND}{own_units_words(10)}",
     )
     assert calls(world, *SENDS)[sent:] == []
 

@@ -30,6 +30,7 @@ from session_samples import rig as session_rig
 from venue_samples import new_session
 from worker_samples import PRICE, STRATEGY, WorkerRig
 
+from openalgo.backtest._live._gtt_send import GttSender
 from openalgo.backtest._live._gtt_types import (
     Direction,
     GttAction,
@@ -38,7 +39,7 @@ from openalgo.backtest._live._gtt_types import (
     GttNews,
     GttRequest,
 )
-from openalgo.backtest._live._locked_entries import LockedEntries
+from openalgo.backtest._live._locked_entries import STARTING_LOCK, LockedEntries
 from openalgo.backtest._live._session_bookkeeping import Bookkeeping
 from openalgo.backtest._live._session_records import StrategyRecords
 from openalgo.backtest._live._types import Purpose
@@ -299,3 +300,45 @@ def test_a_gtt_order_of_a_locked_strategy_is_answered_refused_and_not_sent(rig):
         GttAnswer(request, GttAnswerKind.REFUSED, message=expected)
     ]
     assert rig.fake.log.calls("placegttorder") == []
+
+
+def gtt_entry(seq=None) -> GttRequest:
+    """A strategy's GTT order (validity "gtt"), a BUY 10 SBIN; `seq`, the journal's place
+    it settles, under way since before a restart."""
+    return GttRequest(
+        request_id=1,
+        action=GttAction.PLACE,
+        purpose=Purpose.ENTRY,
+        strategy=STRATEGY,
+        gtt_id=1,
+        symbol="SBIN",
+        exchange="NSE",
+        product="CNC",
+        side="BUY",
+        trigger_price=PRICE - 1.0,
+        limit_price=PRICE + 4.0,
+        quantity=10,
+        direction=Direction.BELOW,
+        priority=Priority.ENTER,
+        seq=seq,
+    )
+
+
+@pytest.mark.parametrize(
+    ("locks", "place_again"),
+    [((STARTING_LOCK,), True), ((STARTING_LOCK, FEED_DEAD), False), ((FEED_DEAD,), False)],
+    ids=["the start's own lock", "the start's and another", "another lock"],
+)
+def test_a_gtt_entry_under_way_at_a_restart_is_settled_and_placed_again_only_under_the_starts_lock(
+    rig, monkeypatch, locks, place_again
+):
+    # The review of unit N5d, round 1: the settle of a GTT entry's place under way at a
+    # restart goes to the GTT sender whatever the lock (the GTT may rest at the broker),
+    # but may place it again only while the start's own lock is the only one.
+    sent = []
+    monkeypatch.setattr(GttSender, "execute", lambda sender, request: sent.append(request))
+    rig.worker.locked_entries.note(STRATEGY, list(locks))
+
+    rig.run(gtt_entry(seq=1))
+
+    assert [(request.seq, request.place_again) for request in sent] == [(1, place_again)]

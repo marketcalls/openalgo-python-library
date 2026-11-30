@@ -6,7 +6,9 @@ SESSION alert at every close and every Ctrl+C that keeps positions (`alert_carri
 the same lines in the daily summary (`SessionSummary.carried`).
 
 A stop GTT the close's read did not confirm asks the operator to check the order book and
-the position, then place it by hand (`_stops_gtt.CHECK_THEN_PLACE`): it may have fired. A
+the position, then place it by hand (`_stops_gtt.CHECK_THEN_PLACE`): it may have fired; for
+no more units than the account held at the last read, and for none when it held none
+(`_stops_untold`, the lead's ruling 10 of 2026-11-30). A
 `positional_stops="rearm_daily"` leg has no stop GTT: its line gives its stop level and
 what the broker holds from the close on in the words of the close's WARN alert of such legs
 (`_session_rearm.stop_at_close`), never a stop resting overnight. A future the exchange
@@ -27,8 +29,9 @@ from ._plan_catch_up import INSTRUMENT
 from ._session_expiry import settles_today, settles_words
 from ._session_rearm import rearm_daily, stop_at_close
 from ._session_trader import Trader
-from ._stops_gtt import CHECK_THEN_PLACE, gtt_unconfirmed, gtt_words, overnight, stop_gtts
+from ._stops_gtt import gtt_unconfirmed, gtt_words, overnight, stop_gtts
 from ._stops_report import NO_STOP
+from ._stops_untold import place_by_hand
 from ._types import AlertKind
 
 #: The first line of the close's alert of the carried legs; each line below it gives its
@@ -61,7 +64,7 @@ def carried_words(session: Any, trader: Trader) -> str:
     level = f", stop {gtts[-1]['trigger_price']:.2f}" if gtts else ""
     status = gtt_words(trader) or NO_STOP
     if gtt_unconfirmed(trader):
-        status = f"{status}: {CHECK_THEN_PLACE}"
+        status = f"{status}: {place_by_hand(session.stops, trader)}"
     return f"{held}{level}: {status}"
 
 

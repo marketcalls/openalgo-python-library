@@ -10,7 +10,12 @@ a group of one: each holds for it as for a group.
   venue map holds now, which the restored kernels hold), plus the units of other
   clients' orders the fake has filled that the members have not adopted. So no fill
   reaches a kernel twice, or a kernel whose order it is not, and no kernel's position
-  strays from the fills its own orders made.
+  strays from the fills its own orders made. A GTT's child, which the fake places with no
+  client, is another client's order until a member's fill ledger gives it (the session
+  bound it), and the session's own from then on: a child that fired while no session ran
+  is in the books before any kernel holds it. A child the session never found, whose units
+  it gave a kernel under its own ID for it (`_venue_children.missed_child_id`), is the
+  fake's child of that GTT (`missed`): given, it is the member's too.
 - **I5, isolation.** No request of a member is caused by another member's news (the
   design's cause of each request, 18-multi-strategy 5.1), checked where a cause can pass
   from one member to another: (1) every order word a kernel takes is of an order its own
@@ -34,35 +39,51 @@ Quantities are signed units.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from session_trace import OrderChange, Run
 
-Instrument = tuple[object, str, str]
 
-
-def sum_rule(changes: Iterable[OrderChange], mine: frozenset[str]) -> None:
-    """I4 (module docstring) over `changes` (in order), `mine` the session's clients."""
+def sum_rule(
+    changes: Iterable[OrderChange],
+    mine: frozenset[str],
+    missed: Mapping[str, str] | None = None,
+) -> None:
+    """I4 (module docstring) over `changes` (in order), `mine` the session's clients,
+    `missed` the fake's child order of each GTT by the session's ID for a child it never
+    found."""
     own: dict[str, OrderChange] = {}
-    others: dict[Instrument, int] = {}
+    others: dict[str, OrderChange] = {}
+    stands_for = missed or {}
     for change in changes:
-        if change.client in mine:
-            own[change.order_id] = change
-        elif change.fill_units:
-            signed = change.fill_units if change.action == "BUY" else -change.fill_units
-            others[change.instrument] = others.get(change.instrument, 0) + signed
+        (own if change.client in mine else others)[change.order_id] = change
         if change.members is None:
             continue
+        given = {
+            stands_for.get(order_id, order_id)
+            for member in change.members
+            for order_id, _ in member.given
+        }
+        children = [order for order in others.values() if order.order_id in given]
         held = sum(member.units for member in change.members)
-        waiting = _not_given(change, own.values())
+        waiting = _not_given(change, [*own.values(), *children])
+        outside = sum(
+            _signed_filled(order)
+            for order in others.values()
+            if order.instrument == change.instrument and order.order_id not in given
+        )
         adopted = sum(member.adopted for member in change.members)
-        expected = held + waiting + others.get(change.instrument, 0) - adopted
+        expected = held + waiting + outside - adopted
         assert change.position == expected, (
             f"18-multi-strategy I4: the fake holds {change.position} {change.symbol} after "
             f"{change}, against the members' {held}, {waiting} own units filled and not yet "
-            f"given, and {others.get(change.instrument, 0) - adopted} of other orders not "
-            f"adopted ({change.members})"
+            f"given, and {outside - adopted} of other orders not adopted ({change.members})"
         )
+
+
+def _signed_filled(order: OrderChange) -> int:
+    """The signed units `order` (as it last stood) has filled."""
+    return order.filled if order.action == "BUY" else -order.filled
 
 
 def sampled(run: Run) -> None:

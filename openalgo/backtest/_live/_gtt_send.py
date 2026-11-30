@@ -37,6 +37,7 @@ from .._layout import NANOS_PER_SECOND
 from ._gtt_calls import CallKind, CallResult, GttCalls
 from ._gtt_confirm import Pending, Stage
 from ._gtt_follow import GttFollower
+from ._gtt_followed import went_modifying
 from ._gtt_reads import GttReader
 from ._gtt_send_confirm import NOT_FOUND_NOTE, REPLACED_NOTE, Confirmations
 from ._gtt_types import GttAction, GttAnswer, GttAnswerKind, GttRequest
@@ -148,10 +149,23 @@ class GttSender(Confirmations):
         still be working on, sent when the journal recorded it (`_gtt_confirm`): one of its
         shape resting is bound and answered PLACED; none, and a settled read against a
         reference from before the place shows no fall, is placed again once; anything else
-        is UNRESOLVED. Nothing is sent for it before that verdict. A GTT the journal no
-        longer shows under way (settled meanwhile) is answered UNRESOLVED."""
+        is UNRESOLVED. Nothing is sent for it before that verdict. A GTT the journal shows
+        bound meanwhile was settled by another settle of the same place in this process,
+        the exit guard's copy that binds what the broker holds
+        (`_reconcile_guard_gtt.bind_only`), which answered it: nothing more is answered (the
+        review of unit N5d, round 2). Any other GTT the journal no longer shows under way is
+        answered UNRESOLVED."""
         gtt = self._journal.gtt(seq)
-        if gtt is None or gtt.trigger_id is not None or gtt.state is not GttState.REQUESTED:
+        if gtt is not None and gtt.trigger_id is not None:
+            logger.info(
+                "GTT request %d (%s): GTT %s was bound by an earlier settle of its place, "
+                "which answered it: nothing more to settle",
+                request.request_id,
+                request.leg,
+                gtt.trigger_id,
+            )
+            return
+        if gtt is None or gtt.state is not GttState.REQUESTED:
             state = "not in the journal" if gtt is None else gtt.state.value
             words = f"GTT {seq} is {state}, not a place under way: it is not settled again"
             self._answer(request, GttAnswerKind.UNRESOLVED, message=words)
@@ -163,6 +177,26 @@ class GttSender(Confirmations):
         gtt = self._known(request)
         if gtt is None:
             return
+        if gtt.state is GttState.MODIFYING:
+            self._settle_modify(request, gtt)
+            return
+        self._send_modify(request, gtt)
+
+    def _settle_modify(self, request: GttRequest, gtt: GttBinding) -> None:
+        """A modify of a GTT the journal shows modifying already: only a restart hands one
+        (one call at a time per GTT, and a confirmed or refused modify leaves the journal's
+        GTT resting), the modify the crash caught under way (the review of unit N5d, round
+        3). Settled by the GTT book before anything is sent (`_gtt_confirm`): resting on
+        its terms it is MODIFIED; on the journal's terms from before it, sent again. The
+        journal's terms are the modify's once a confirmation wrote them, so nothing older
+        is known then."""
+        old = None if gtt.terms == request.terms else gtt.terms
+        trigger_id = gtt.trigger_id or ""
+        pending = Pending(Stage.MODIFY, request, gtt.seq, trigger_id, False, old, settling=True)
+        under_way = CallResult(CallKind.UNANSWERED, sent_ns=gtt.changed_ns, finished=False)
+        self._start(pending, under_way)
+
+    def _send_modify(self, request: GttRequest, gtt: GttBinding) -> None:
         self._journal.set_gtt_state(gtt.seq, GttState.MODIFYING)
         trigger_id = gtt.trigger_id or ""
         result = self._calls.modify(request, trigger_id)
@@ -200,19 +234,35 @@ class GttSender(Confirmations):
 
     def _known(self, request: GttRequest) -> GttBinding | None:
         """The journal's GTT a modify or cancel is of, when the broker still holds it;
-        else the request is answered now: nothing is left to change."""
+        else the request is answered now: nothing is left to change. A modify of a GTT the
+        journal shows gone or fired with that modify under way when it went (a restart's
+        settle of the modify the crash caught, `went_modifying`) may have reached the broker
+        first: the follower judges the GTT by its terms too (`GttFollower.may_hold`; the
+        review of unit N5d, round 4), and the modify's answer goes to the loop after the
+        follower's finding about the GTT while it resolves one fired or gone
+        (`answer_when_resolved`; round 5), so the kernel follows the child on the terms it
+        fired on."""
         gtt = None if request.seq is None else self._journal.gtt(request.seq)
         held = gtt is not None and gtt.trigger_id is not None and not gtt.state.terminal
         if held and gtt is not None and gtt.state is not GttState.TRIGGERED:
             return gtt
         state = "not in the journal" if gtt is None else gtt.state.value
         fired = gtt is not None and gtt.state in (GttState.TRIGGERED, GttState.FIRED)
+        words = f"GTT {request.seq} is {state}: there is nothing to change"
         if request.action is GttAction.MODIFY:
             kind = GttAnswerKind.MODIFY_REFUSED
+            states = [] if gtt is None else self._journal.gtt_states(gtt.seq)
+            if gtt is not None and went_modifying([state for state, _, _ in states]):
+                # A restart's settle of the modify the crash caught under way, which may
+                # have reached the broker before the GTT fired: it may hold either terms,
+                # and the follower's finding goes to the loop before this answer.
+                self._follower.may_hold(gtt.seq, request.terms)
+                refused = GttNews(GttAnswer(request, kind, request.seq, message=words))
+                if self._follower.answer_when_resolved(gtt.seq, refused):
+                    return None
         else:
             ended = gtt is not None and gtt.state.terminal
             kind = GttAnswerKind.CANCELLED if ended and not fired else GttAnswerKind.CANCEL_REFUSED
-        words = f"GTT {request.seq} is {state}: there is nothing to change"
         self._answer(request, kind, seq=request.seq, message=words)
         return None
 

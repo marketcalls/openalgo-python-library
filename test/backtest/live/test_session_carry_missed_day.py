@@ -1,9 +1,10 @@
 """A carried stop GTT that fired on a trading day no session ran, found by the next start, on
 the fake OpenAlgo (20-positional-live 4.3; the lead's ruling N5a-2): the trade book covers
 only today, so the GTT's exit is recorded at its child's limit, flagged `price_unverified`
-and `missed_day`, counted in today's figures, with a WARN alert; with no valid reference of
-the leg's units from the day-close record it is a mismatch (entries locked, nothing sent),
-and a position sold by hand on a missed day, its stop GTT still resting, is a mismatch too.
+and `missed_day`, counted in today's figures, with a WARN alert; so it is with no valid
+reference of the leg's units from the day-close record while the account holds none of the
+leg and today's order book none of its orders (the lead's ruling 9 of 2026-11-30), and a
+position sold by hand on a missed day, its stop GTT still resting, is a mismatch.
 A child missed during a session is flagged `price_unverified` on its fill and its trade.
 
 The days are `carry_samples`': on Monday `CncKept` buys 10 SBIN CNC at 500.00 with its stop
@@ -103,11 +104,10 @@ def test_a_stop_gtt_fired_on_a_missed_day_is_recorded_at_its_limit_with_both_fla
     assert not alerts(caplog, "error")
 
 
-def test_a_stop_gtt_gone_on_a_missed_day_with_no_settled_reference_is_a_mismatch(
+def test_a_stop_gtt_gone_on_a_missed_day_with_no_settled_reference_and_the_leg_flat_fired(
     make_fake_openalgo, monkeypatch, tmp_path, caplog
 ):
     world = carried_world(make_fake_openalgo, monkeypatch, tmp_path, history=False)
-    world.trace.waive("books agree", "the GTT's firing cannot be told: nothing is adopted")
     # The close's read of the leg's units counts only when the session's own fills had
     # settled: written here as one that had not, the record gives no reference.
     with journal_of(world) as journal:
@@ -120,12 +120,16 @@ def test_a_stop_gtt_gone_on_a_missed_day_with_no_settled_reference_is_a_mismatch
 
     outcome = wednesday(world)
 
+    # No reference judges its fall, yet the account holds none of the leg with no order of
+    # it today: it fired with no child found, recorded at its limit, flagged, with a WARN
+    # and no lock (the lead's ruling 9 of 2026-11-30; before, a mismatch that locked).
     assert sent_on_wednesday(world) == []
-    assert outcome.fills == ()
-    (locked,) = [a for a in alerts(caplog, "error") if f"stop GTT {trigger_id} (mismatch)" in a]
-    assert "whether it fired cannot be told" in locked
-    assert "Its entries are locked and nothing is exited" in locked
-    assert not alerts(caplog, "warn")
+    (fill,) = outcome.fills
+    assert (fill.order_id, fill.price) == (missed_child_id(trigger_id), GTT_LIMIT)
+    assert fill.flags == ("price_unverified", "missed_day")
+    assert not alerts(caplog, "error")
+    (warned,) = alerts(caplog, "warn")
+    assert "contract note" in warned
 
 
 def test_a_cnc_position_sold_by_hand_on_a_missed_day_is_a_mismatch_with_nothing_sent(

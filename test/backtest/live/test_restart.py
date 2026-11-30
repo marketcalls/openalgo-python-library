@@ -82,7 +82,11 @@ def test_F50_a_restart_resumes_the_position_with_its_stop_and_sends_nothing_new(
 
 def test_F50_the_banner_says_it_is_a_restart_and_names_the_resumed_leg(crashed):
     restart(crashed, StopWhenFlat, stop_ns=ist(14, 45), on_stop="keep")
-    first = crashed.lines.index("Restarted: start 2 of the day")
+    # The first start's process ended with no stop or close (the lead's ruling N5d-4 (c)).
+    first = crashed.lines.index(
+        "Restarted: start 2 of the day; start 1 ended without its safe stop: no stop or close "
+        "was recorded (the process ended, or the start was refused before it traded)"
+    )
     assert crashed.lines[first - 1] == "OpenAlgo is in LIVE mode: orders go to zerodha"
     assert crashed.lines[first + 1].startswith("StopWhenFlat: resumed 10 SBIN NSE, stop ")
     assert "confirmed" in crashed.lines[first + 1]

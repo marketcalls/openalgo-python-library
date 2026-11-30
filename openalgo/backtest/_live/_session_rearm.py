@@ -9,7 +9,10 @@ kernel places as the session reaches each trading day's open and the close ends
 the next start, and the user is told so at every start and every close (decision P5):
 
 - **At every start** (`warn_at_start`, before the banner): the sentence of section 6
-  (`REARM_DAILY_SENTENCE`), then each carried leg with its units, its stop level and
+  (`REARM_DAILY_SENTENCE`) after the rearm_daily strategies it is about, each with its
+  instrument and product (`rearm_sentence`; a strategy whose stop is a GTT is not named,
+  and a session with none gives no sentence), then each carried leg with its units, its
+  stop level and
   whether its day stop is placed yet (placed, sent and not confirmed yet, waiting for the
   open, or not placed), then the trading days since the leg's last close on which no
   session ran (`_preflight_carry.missed_days`). Each is a warning of the session: printed
@@ -139,13 +142,24 @@ def warn_at_start(session: Any) -> None:
     traders = [trader for trader in session.traders if rearm_daily(trader)]
     if not traders:
         return
-    session.warn(REARM_DAILY_SENTENCE)
+    session.warn(rearm_sentence(traders))
     for trader in traders:
         if trader.open_units() != 0:
             session.warn(f"{leg_line(trader)}: {_day_stop_words(session, trader)}")
         missed = _missed_words(session, trader)
         if missed:
             session.warn(missed)
+
+
+def rearm_sentence(traders: Any) -> str:
+    """The sentence of section 6 as the start's warning gives it: the rearm_daily
+    strategies it is about named first, each with its instrument and product (the lead's
+    ruling N5d-4 (a): unnamed, it read as if every position of the session were
+    unprotected overnight, those whose stop is a GTT too)."""
+    named = " and ".join(
+        f"{trader.name} ({trader.symbol} {trader.exchange} {trader.product})" for trader in traders
+    )
+    return f'{named}, positional_stops="{REARM_DAILY}": {REARM_DAILY_SENTENCE}'
 
 
 def warn_at_close(session: Any) -> tuple[str, ...]:
@@ -222,6 +236,7 @@ __all__ = [
     "leg_line",
     "market_closed",
     "rearm_daily",
+    "rearm_sentence",
     "rearm_guarded",
     "stop_at_close",
     "stop_at_start",

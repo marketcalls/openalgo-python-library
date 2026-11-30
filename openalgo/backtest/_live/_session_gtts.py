@@ -20,11 +20,16 @@ GTT map (`_venue_gtts`), then what the session must do around it.
   the venue map's fill path, at the trade book's price or the child's limit, with the
   finding's flags (`price_unverified`, and `missed_day` for a GTT that fired on a day no
   session ran: 20-positional-live 3.3, 4.3), and a WARN alert when unverified naming the
-  GTT, the price used and that the contract note holds the true one.
+  GTT, the price used and that the contract note holds the true one. A GTT bound to no
+  trigger ID (a place under way the start took as gone: `_gtt_follow_unanswered`) names its
+  missed child by its journal number.
 - **Ended outside the session**, expired or rejected after placement: the kernel places
   the stop again (or exits flagged `stop_crossed`), the session asks `protect` for the leg
   too (it answers that the stop works when the kernel placed it), and a REJECT alert
-  says what ended. A strategy's GTT order that ended so ends in the kernel too, with a
+  says what ended. A leg already flat (its position closed, by trades of other orders or
+  its own exit, while the GTT's cancel found it gone) gets nothing placed, and the alert
+  says the GTT ended with the position (the lead's ruling N5d-8 (d)). A strategy's GTT
+  order that ended so ends in the kernel too, with a
   REJECT alert and no protect. A leg's stop GTT found gone with no child while the read
   that judged it shows the broker holding other units than the leg (one-sided for CNC,
   `_broker_units.strategy_units`) may have fired, its fall hidden by a reference that was
@@ -47,10 +52,10 @@ from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED, GttAction, GttAnswer, GttE
 from ._journal_gtt_rows import GttTerms
 from ._session_carry import FINDING_WORDS
 from ._session_trader import Trader
-from ._stops_kernel import protect
+from ._stops_kernel import PROTECT_FLAT, protect
 from ._types import LOGGER_NAME, AlertKind, OrderStatus, OrderUpdate, Purpose
 from ._venue_children import missed_child_id
-from ._venue_gtts import GttApplied, GttHandled
+from ._venue_gtt_handled import GttApplied, GttHandled
 
 logger = logging.getLogger(LOGGER_NAME)
 
@@ -61,6 +66,9 @@ GTT_REFUSED_LOCK = "gtt_refused"
 GTT_UNRESOLVED_LOCK = "gtt_unresolved"
 #: Where the fill of a missed child came from, as its word names it.
 MISSED_SOURCE = "gtt_missed"
+#: What the alert of a leg's stop GTT that ended outside the session says when the leg was
+#: flat already (the lead's ruling N5d-8 (d)).
+FLAT_LEG_WORDS = "its position was closed already, so the GTT ended with it and nothing is placed"
 
 
 class GttNewsHandler:
@@ -95,6 +103,7 @@ class GttNewsHandler:
             return
         if isinstance(news, GttAnswer):
             handled = trader.gtts.answered(news)
+            self._session.reconcile.guard.gtt_answered(trader)
             self._answered(trader, news, handled)
         elif self._unheld(trader, news):
             return
@@ -161,11 +170,15 @@ class GttNewsHandler:
         elif applied in (GttApplied.ENDED_OUTSIDE, GttApplied.ENDED):
             outcome_of = protect(trader)
             self._session.event("protect", strategy=trader.name, outcome=outcome_of)
+            done = (
+                FLAT_LEG_WORDS
+                if outcome_of == PROTECT_FLAT
+                else "the engine places it again, or exits if the price is past the stop"
+            )
             self._session.alert(
                 AlertKind.REJECT,
                 f"{trader.name}: {what} of {trader.symbol} {trader.exchange} ended at the "
-                f"broker with no request from the session ({outcome.event.value}): the "
-                "engine places it again, or exits if the price is past the stop",
+                f"broker with no request from the session ({outcome.event.value}): {done}",
             )
 
     def _unheld(self, trader: Trader, outcome: GttOutcome) -> bool:
@@ -207,7 +220,7 @@ class GttNewsHandler:
         docstring)."""
         session = self._session
         terms, purpose = self._child(trader, GttHandled(GttApplied.CHILD_MISSED, child=child))
-        order_id = missed_child_id(outcome.trigger_id)
+        order_id = missed_child_id(outcome.trigger_id or f"g{outcome.seq}")
         trader.venue.bind_child(child, order_id, terms, purpose)
         update = OrderUpdate(
             order_id=order_id,
@@ -229,12 +242,13 @@ class GttNewsHandler:
             when = "on a trading day no session ran" if MISSED_DAY in outcome.flags else ""
             when = when or "and its child order was not found"
             done = "bought" if terms.side == "BUY" else "sold"
+            either = f"; {outcome.message}" if outcome.message else ""
             session.alert(
                 AlertKind.WARN,
                 f"{trader.name}: {_named(outcome.trigger_id, purpose)} of {trader.symbol} "
                 f"{trader.exchange} fired {when}: its {outcome.units} units are recorded "
                 f"{done} at the child's limit, {outcome.price:.2f}, flagged "
-                f"{', '.join(outcome.flags)}; the contract note holds the true price",
+                f"{', '.join(outcome.flags)}{either}; the contract note holds the true price",
             )
 
     def _unresolved(self, trader: Trader, why: str) -> None:

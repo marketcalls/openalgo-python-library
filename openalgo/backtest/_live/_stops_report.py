@@ -58,8 +58,8 @@ from ._order_state import ENTRY_PURPOSES
 from ._session_trader import Trader
 from ._stops_cover import CLOSE_REJECTED, REFUSED_FOR_MARGIN
 from ._stops_gtt import (
-    CHECK_THEN_PLACE,
     gtt_cancelling,
+    gtt_gone,
     gtt_trigger_id,
     gtt_unconfirmed,
     gtt_unsettled,
@@ -68,6 +68,7 @@ from ._stops_gtt import (
 )
 from ._stops_kernel import PROTECT_PLACED, order_of
 from ._stops_orders import IN_FLIGHT, Sent, Watched
+from ._stops_untold import check_by_hand, place_by_hand
 from ._types import MARKET, Purpose
 
 #: How an alert says a leg has no stop.
@@ -168,10 +169,10 @@ def left_open(stops: Any, trader: Trader, *, books: bool = True) -> str:
     if held is not None:
         return "; ".join([*parts, held])
     if stop_gtt(trader) and gtt_unconfirmed(trader):
-        # Carried with no stop GTT the close confirmed: it may have fired (`_stops_gtt`).
-        return "; ".join([*parts, CHECK_THEN_PLACE])
+        # No stop GTT the close confirmed: one for the units held at most (`_stops_untold`).
+        return "; ".join([*parts, place_by_hand(stops, trader)])
     if advice == _CHECK:
-        return "; ".join([*parts, CHECK_FIRST])
+        return "; ".join([*parts, check_by_hand(stops, trader, CHECK_FIRST)])
     *before, last = parts
     words = f"{last}, close it by hand" if advice == _CLOSE else f"{last}: {STOP_PROTECTS}"
     return "; ".join([*before, words])
@@ -361,9 +362,10 @@ def _being_cancelled(stops: Any, trader: Trader, watched: Watched) -> bool:
 def _covering(stops: Any, trader: Trader) -> int:
     """The units the leg's confirmed stop covers at the broker for a note: none while it
     is being cancelled (`_being_cancelled`); a stop GTT leg's, its stop GTTs', none
-    while one is a GTT a restart could not tell where it stands (`_stops_gtt`)."""
+    while one is a GTT a restart could not tell where it stands, or one the follower last
+    found gone (`_stops_gtt`)."""
     if stop_gtt(trader):
-        unsure = gtt_cancelling(trader) or gtt_unsettled(trader)
+        unsure = gtt_cancelling(trader) or gtt_unsettled(trader) or gtt_gone(trader)
         return 0 if unsure else int(stops.covered(trader))
     watched = _stop(stops, trader)
     if watched is None or _being_cancelled(stops, trader, watched):

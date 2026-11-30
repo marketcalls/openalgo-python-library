@@ -33,10 +33,13 @@ again, since the kernel restores none (K4); a leg the start judged different fro
 broker locked from the start and, when other orders' trades explain the difference,
 adopted; the exit guard opened for a leg whose broker holds fewer units (a leg whose
 restored engine holds other units than the start judged waits for a fresh read instead:
-`Reconciler.differs_at_start`); a CNC or NRML leg's GTTs taken back by the journal
+`Reconciler.differs_at_start`, as does one whose GTT entry the start found fired or gone:
+`Reconciler.entry_fired_at_start`); a CNC or NRML leg's GTTs taken back by the journal
 (`_session_restore_gtts`, for a saved state of today: a carry's are taken back by
 `_carry_restore`, and a GTT its kernel places since, as a stop again, goes out once with
-the loop's commands); each leg with a position given its stop again (`protect`, R7:
+the loop's commands, and a start's read that shows a CNC or NRML leg holding exactly the
+session's units is the reference of its GTTs that have none, `_restart_held`); each leg
+with a position given its stop again (`protect`, R7:
 nothing when one works), or, for an MIS leg past its square-off, exited
 (`request_exit("square_off")`: a CNC or NRML leg is never squared off, it is carried at
 the close, 20-positional-live 7.3); the reconciler told what was adopted and which orders
@@ -65,13 +68,16 @@ from ._fill_ledger import VENUE_REJECT_CODE
 from ._plan_release import CANDLE_LAST_READ_S
 from ._reconcile_rules import Kind, LegBooks
 from ._restart_books import LegStart, Restart
+from ._restart_held import leg_held
+from ._session_day_end import MODE_BREACH, SESSION_END
 from ._session_records import restored
 from ._session_restore_gtts import restore_gtts
 from ._session_saved import Saved
+from ._session_stop import CTRL_C, ERROR
 from ._session_trader import Trader
-from ._stops_gtt import overnight
+from ._start_stop_words import start_stop_words
+from ._stops_gtt import gtt_untold, overnight
 from ._stops_kernel import protect
-from ._stops_report import stop_words
 from ._types import (
     LOGGER_NAME,
     AlertKind,
@@ -100,6 +106,13 @@ RESTORE_CATCH_UP_EVERY_S = 1.0
 SQUARE_OFF = "square_off"
 #: Why a restored order that never reached the broker ends.
 NOT_SENT = "not sent before the restart"
+#: How the restart line says a start ended, by its close's `stopped_by`.
+ENDED_WORDS = {
+    CTRL_C: "was stopped by Ctrl+C",
+    SESSION_END: "ended at the session's end",
+    MODE_BREACH: "was stopped by a change of OpenAlgo's analyzer switch",
+    ERROR: "stopped on an error",
+}
 
 
 def restore(session: Any, restart: Restart, sleep: Sleep) -> None:
@@ -115,14 +128,19 @@ def restore(session: Any, restart: Restart, sleep: Sleep) -> None:
     for trader in session.traders:
         leg = restart.legs[trader.name]
         carried = None if carry is None else carry.of(trader.name)
+        held = leg_held(trader, leg, restart.read_ns)
+        if held is not None:
+            # Before the GTTs taken back are settled by it (`_restart_held`).
+            session.hand_over([held])
+        settles: list[Any] = []
         if leg.saved is not None:
             _catch_up_to(session, trader, int(leg.saved.live_state["slice"]), sleep)
             _restore(session, trader, leg.saved, restart)
         elif carried is not None:
-            restore_carried(session, trader, carried)
+            settles = restore_carried(session, trader, carried)
         elif carry is not None and trader.name in carry.expired:
             report_settled(session, carry.expired[trader.name])
-        _after(session, trader, leg, restart)
+        _after(session, trader, leg, settles)
     if adopted:
         # Every order taken back is polled once: the stream may have missed its words.
         session.hand_over([StreamGap(restart.read_ns)])
@@ -156,7 +174,8 @@ def _restore(session: Any, trader: Trader, saved: Saved, restart: Restart) -> No
     )
     rebuilt = trader.venue.restore(saved.orders, pairs)
     for old, new in sorted(pairs.items(), key=lambda pair: pair[1]):
-        if saved.sent.get(old, False):
+        # An order resting as a GTT is no order at the broker: its GTT is taken back.
+        if saved.sent.get(old, False) and old not in saved.resting_as_gtt:
             record = rebuilt.get(new)
             if record is None:
                 _not_placed(session, trader, new, None, leg_stop=saved.leg_stop(old))
@@ -280,16 +299,23 @@ def _place(kernel_order: int, intent: OrderIntent) -> PlaceRequest:
     return PlaceRequest(0, kernel_order, intent, place_priority(intent))
 
 
-def _after(session: Any, trader: Trader, leg: LegStart, restart: Restart) -> None:
-    """The start's difference acted on, then the leg's stop or, for an MIS leg past its
-    square-off, its square-off (a CNC or NRML leg is carried, never squared off)."""
+def _after(session: Any, trader: Trader, leg: LegStart, settles: list[Any]) -> None:
+    """The start's difference acted on, then the settles of a carry's GTTs under way
+    (`settles`, which the exit guard holds now as it holds the kernel's commands), then the
+    leg's stop or, for an MIS leg past its square-off, its square-off (a CNC or NRML leg is
+    carried, never squared off)."""
     if leg.kind not in (Kind.AGREE, Kind.UNREADABLE):
         reconcile = session.reconcile
         reconcile.differs_at_start(trader, leg.kind, leg.journal_units, leg.books, leg.group)
+    if leg.awaits_read:
+        session.reconcile.entry_fired_at_start(trader)
+    if settles:
+        session.hand_over(settles)
     if leg.saved is not None:
         # A carry's GTTs were all taken back by `_carry_restore`; any other GTT of its
         # kernel is one the kernel made since, whose place the loop sends (`commands`).
-        restore_gtts(session, trader, leg.saved.bindings)
+        fired = {place.seq: place.order_id for place in leg.fired_places}
+        restore_gtts(session, trader, leg.saved.bindings, leg.saved.gtt_states, fired)
     units = trader.open_units()
     if units == 0:
         return
@@ -312,29 +338,46 @@ def protect_restored(session: Any, wait_s: float) -> None:
 
 def _covered(session: Any, trader: Trader) -> bool:
     """Whether the leg needs nothing more of the start: flat, held by the exit guard (no
-    stop beyond the broker's units), with no stop rule, or covered by its confirmed stop."""
+    stop beyond the broker's units), with no stop rule, or covered by its confirmed stop
+    and by stop GTTs the restart could not tell or found gone, which the start leaves as
+    they are (`_stops_gtt.gtt_untold`)."""
     units = round(abs(trader.open_units()))
     stops = session.stops
     if units == 0 or session.reconcile.holds(trader) or not stops.leg(trader).guarded:
         return True
-    return stops.covered(trader) >= units
+    return stops.covered(trader) + gtt_untold(trader)[0] >= units
 
 
 def restart_lines(session: Any) -> list[str]:
-    """The banner's lines of a restart (3.1 step 13): the start's number, and each resumed
-    leg with its stop."""
+    """The banner's lines of a restart (3.1 step 13): the start's number with how the
+    start before it ended (`previous_end`), and each resumed leg with its stop."""
     starts = session.parts.journal_session.starts
     if starts <= 1:
         return []
-    lines = [f"Restarted: start {starts} of the day"]
+    lines = [f"Restarted: start {starts} of the day; {previous_end(session, starts)}"]
     for trader in session.traders:
         units = trader.open_units()
         if units != 0:
             lines.append(
                 f"{trader.name}: resumed {units:g} {trader.symbol} {trader.exchange}, "
-                f"{stop_words(session.stops, trader)}"
+                f"{start_stop_words(session.stops, trader)}"
             )
     return lines
+
+
+def previous_end(session: Any, starts: int) -> str:
+    """How start `starts - 1` of the day ended, in the restart line's words (the lead's
+    ruling N5d-4 (c)): by the verdict its close noted (`_session_figures.ENDED_KEY`), or,
+    with none noted for it, ended without its safe stop: a close that never ran writes
+    nothing, so the process ended before it (or the start was refused before it traded)."""
+    before = starts - 1
+    ended = session.figures.ended
+    if ended is None or ended[0] != before:
+        return (
+            f"start {before} ended without its safe stop: no stop or close was recorded "
+            "(the process ended, or the start was refused before it traded)"
+        )
+    return f"start {before} {ENDED_WORDS.get(ended[1], f'ended ({ended[1]})')}"
 
 
 __all__ = [

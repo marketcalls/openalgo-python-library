@@ -31,15 +31,18 @@ GTT_CALLS = ("placegttorder", "modifygttorder", "cancelgttorder")
 class GttVenue:
     """The venue's GTTs (module docstring). The venue gives `books`, `clock`, `log`,
     `accept` and `_working_books`; `gtt_history` is whether a broker's GTT book keeps the
-    GTTs that ended (the sandbox's always does)."""
+    GTTs that ended, `sandbox_gtt_history` whether the sandbox's does (True unless a test
+    asks for a sandbox book of active GTTs only)."""
 
     books: dict[Mode, Book]
     clock: Any
     log: Any
 
     def init_gtts(self, *, history: bool) -> None:
-        """Start with no GTT and nothing scheduled; `history` as the class docstring."""
+        """Start with no GTT and nothing scheduled; `history` as the class docstring, the
+        sandbox's book keeping history."""
         self.gtt_history = history
+        self.sandbox_gtt_history = True
         self._gtt_refusals: dict[str, deque[str]] = {call: deque() for call in GTT_CALLS}
         self._half_modify = False
 

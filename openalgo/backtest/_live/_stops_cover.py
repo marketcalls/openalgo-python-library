@@ -13,7 +13,8 @@ closing order was rejected there (`REFUSED_FOR_MARGIN`, `CLOSE_REJECTED`; 4.14).
 NRML leg with a stop level and no stop GTT while the reconciler's exit guard holds it (the
 books show another position, so `protect` is held back: a leg carried without its stop
 GTT, 20-positional-live 4.2) is guarded and unprotected with its stop held
-(`gtt_held_back`), not a position opened with no stop.
+(`gtt_held_back`), not a position opened with no stop. A leg covered only by a stop GTT no
+line calls confirmed is unprotected for that GTT's reason (`_stops_gtt.gtt_untold`).
 
 Times are UTC nanoseconds, quantities whole units. Used by the loop only.
 """
@@ -26,7 +27,7 @@ from typing import Any
 
 from .._layout import NANOS_PER_SECOND
 from ._session_rearm import stop_level
-from ._stops_gtt import gtt_guarded, stop_gtt
+from ._stops_gtt import STOP_GTT_GONE, STOP_GTT_UNTOLD, gtt_guarded, stop_gtt
 from ._stops_orders import LegOrders, Sent
 
 #: Why a leg is unprotected (the result's `unprotected` reasons).
@@ -71,6 +72,8 @@ REASONS = (
     REFUSED_FOR_MARGIN,
     CLOSE_REJECTED,
     MARKET_CLOSED,
+    STOP_GTT_UNTOLD,
+    STOP_GTT_GONE,
 )
 
 
@@ -103,6 +106,7 @@ def reason_of(
     closing_rejected: str | None = None,
     gtt_asked: bool = False,
     gtt_held: bool = False,
+    gtt_untold: str = "",
 ) -> str:
     """Why `leg`'s units are uncovered (one of `REASONS`): an order of it ambiguous in the
     order book (an entry's units uncovered too, `LegOrders.ambiguous_entry_units`), its
@@ -112,9 +116,10 @@ def reason_of(
     unanswered (`held_by_other`), its stop held back or unanswered, an exit the exit
     owner retries (`retries`), an exit working or the stop's cancel sent for one, else its
     stop not confirmed yet or ended; with no stop order, a CNC or NRML leg whose stop GTT
-    the exit guard holds back (`gtt_held`, `gtt_held_back`) has its stop held, and one
-    whose stop GTT is asked for (`gtt_asked`) has it not confirmed yet: no stop has
-    ended."""
+    the exit guard holds back (`gtt_held`, `gtt_held_back`) has its stop held, one
+    covered only by a stop GTT no line calls confirmed has the reason of that GTT
+    (`gtt_untold`, `_stops_gtt.gtt_untold`), and one whose stop GTT is asked for
+    (`gtt_asked`) has it not confirmed yet: no stop has ended."""
     live = [w for w in leg.orders.values() if w.state is not Sent.ENDED]
     if any(w.state is Sent.AMBIGUOUS for w in live):
         return AMBIGUOUS_ORDER
@@ -136,6 +141,8 @@ def reason_of(
         return EXITING
     if stop is None and gtt_held:
         return STOP_HELD
+    if stop is None and gtt_untold:
+        return gtt_untold
     if stop is None:
         return STOP_GTT_UNCONFIRMED if gtt_asked else STOP_ENDED
     return STOP_UNCONFIRMED

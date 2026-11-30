@@ -58,7 +58,7 @@ class FakeOpenAlgo:
     orders for the broker (False: its GTT calls answer HTTP 501 in live mode), and
     `gtt_history` whether the broker's GTT book keeps the GTTs that ended (False: it lists
     the active ones whatever is asked, as four of the seven brokers with GTT orders do;
-    the sandbox's book always keeps them).
+    the sandbox's book keeps them unless `sandbox_gtt_book_active_only` is called).
 
     Attributes: `clock` (the manual clock to hand the live layer as `Now` and `Sleep`),
     `log` (everything that happened), `faults` (the faults a test schedules) and
@@ -346,6 +346,13 @@ class FakeOpenAlgo:
         Raises ValueError for an unknown trigger ID or a GTT that is not active."""
         with self._venue.lock:
             self._venue.set_gtt_status(trigger_id, status)
+
+    def sandbox_gtt_book_active_only(self) -> None:
+        """From now on the sandbox's GTT book lists its active GTTs only, whatever is asked,
+        as one OpenAlgo server's sandbox was seen to on 2026-11-27: a GTT that fired is
+        simply gone from it, its child not named."""
+        with self._venue.lock:
+            self._venue.sandbox_gtt_history = False
 
     def hide_gtt(self, trigger_id: str, *, reads: int = 1) -> None:
         """The next `reads` answers of the GTT book leave out GTT `trigger_id`, placed

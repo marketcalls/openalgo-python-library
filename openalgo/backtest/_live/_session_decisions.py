@@ -20,8 +20,13 @@ off it and off the console), and the log lines that say why a decision sent noth
   callback or a timer) that the kernel rejected, and each request that made no order,
   at INFO with the strategy, side, units and code; the first bar per strategy not
   decided on because its indicators are not ready at INFO, later ones at DEBUG.
+- **An alert**: the first order of a strategy the kernel refused for margin in a start
+  (its free cash could not margin it) is a WARN alert too, naming the strategy, the
+  order, its capital and what to do (the lead's ruling N5d-8 (a)); later ones of the start
+  are the INFO lines only.
 
-Diagnostic only: nothing here changes a decision, an order or a figure. Four 1-minute
+Diagnostic only (the alert included): nothing here changes a decision, an order or a
+figure. Four 1-minute
 strategies write about 1,500 short lines a day, at the bar closes, never on a tick. Times
 are UTC nanoseconds, prices rupees, quantities units. Used by the loop only.
 """
@@ -34,13 +39,17 @@ from typing import Any
 
 from .._calendar_convert import format_ist
 from .._engine import call
+from .._reject_reasons import REASONS
 from .._series import Bar
+from ..report._format import indian_digits
 from ._plan_catch_up import StrategyPlan
-from ._types import LOGGER_NAME
+from ._types import LOGGER_NAME, AlertKind, AlertsLike
 
 #: The kinds of the decisions file's lines.
 DECISION = "decision"
 SKIPPED = "skipped"
+#: The kernel's reject code of an order its free cash could not margin (`_reject_reasons`).
+MARGIN_CODE = "margin"
 #: Why a strategy bar was not decided on (missing data is `_session_trader.SKIP_MISSING`).
 NOT_READY = "indicators not ready"
 NOT_TRADING = "trading not begun"
@@ -55,9 +64,16 @@ class DecisionNotes:
     `name` is the strategy's, `part` its share of the plan, `write` the decisions file's
     writer (`SessionLogs.decision`, which never raises for a line it cannot write)."""
 
-    def __init__(self, name: str, part: StrategyPlan, write: Callable[..., None]) -> None:
+    def __init__(
+        self,
+        name: str,
+        part: StrategyPlan,
+        write: Callable[..., None],
+        alerts: AlertsLike | None = None,
+    ) -> None:
         self._name, self._part, self._write = name, part, write
-        self._told_not_ready = self._told_unread = False
+        self._alerts = alerts
+        self._told_not_ready = self._told_unread = self._told_margin = False
 
     def submitted(self) -> list[dict[str, Any]]:
         """What the strategy's code submitted since the last call, as a decision line
@@ -91,7 +107,28 @@ class DecisionNotes:
                     units_text(order["quantity_units"]),
                     order["reject_code"],
                 )
+            if order["reject_code"] == MARGIN_CODE:
+                self._margin_refused(submission.order, order)
         return listed
+
+    def _margin_refused(self, number: int, order: dict[str, Any]) -> None:
+        """The first order of the strategy refused at submission for margin in this start:
+        one WARN alert naming the strategy, the order, its capital and what to do (the
+        lead's ruling N5d-8 (a): an INFO line every bar let a strategy sit idle all day
+        unseen); later ones are the INFO lines only. The order's margin in rupees is not
+        named: the kernel's binding gives no order's modelled margin."""
+        if self._alerts is None or self._told_margin:
+            return
+        self._told_margin = True
+        spec = self._part.spec
+        why, what_to_do = REASONS[MARGIN_CODE]
+        self._alerts.send(
+            AlertKind.WARN,
+            f"{self._name}: its {order['side']} order o{number} of "
+            f"{units_text(order['quantity_units'])} {spec.symbol} {spec.exchange} was refused "
+            f"before it was sent: {why} of its capital of Rs {indian_digits(spec.capital)}; "
+            f"{what_to_do}. Later refusals of this start are logged only",
+        )
 
     def decided(
         self,

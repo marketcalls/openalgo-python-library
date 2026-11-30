@@ -21,7 +21,9 @@ a settled read shows it resting: the journal keeps none (the lead's rulings on N
 review round 6 and N3b-0 (c)). A figure an earlier process noted would be its reference
 moved by the own fills it had heard, while the restarted order path counts the journal's
 words: a word held at the stop, or journaled after the note, would be counted twice or
-never. A reference across days comes from the day-close record (unit N5).
+never. A reference across days comes from the day-close record (unit N5), and a start's
+read of the leg that showed exactly the units the session holds, which no fire of a GTT of
+it had moved, is the reference of each such GTT with none (`give`, `_restart_held`).
 
 **The judgement** (`judge`): the units the leg would hold had the GTT not fired are its
 reference's, moved by the session's own filled units on the leg since
@@ -152,6 +154,11 @@ class References:
     def of(self, seq: int) -> Reference | None:
         """GTT `seq`'s reference, or None."""
         return self._gtts.get(seq)
+
+    def give(self, seq: int, reference: Reference) -> None:
+        """`reference` is GTT `seq`'s: a start's read that showed its leg holding exactly
+        the session's units, which no fire of the GTT had moved (`_restart_held`)."""
+        self._gtts[seq] = reference
 
     def drop(self, seq: int) -> None:
         """Forget GTT `seq`'s reference."""

@@ -13,19 +13,29 @@ session is rebuilt and continued as from a record, and the GTT is followed as a 
 is (a fire on a day no session ran is recorded at the child's limit, flagged
 `price_unverified` and `missed_day`). With no such reference the books cannot tell a GTT
 that fired from one cancelled by hand, and N5a's rule stands: what the books show closed
-was settled by hand.
+was settled by hand. The rebuild applies the fire of each such GTT whose child no journal
+binds (`fired_by_fall`, the lead's ruling N5d-1: `_carry_rebuild_gtts`), its fill flagged
+`price_unverified`, and `missed_day` too when a trading day was missed (`fired_after_save`).
+A stop GTT whose cut of its units was under way at the stop (`_carry_rebuild_gtts`) may hold
+the cut's units at the broker instead of the journal's (or those before the cut, once the
+journal wrote the cut's): a move by exactly either is its fire, by those units (the lead's
+ruling 3 of 2026-11-30); nothing else is.
 
 Quantities are signed whole units. Run by the main thread at the start.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import datetime as dt
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ..calendar import Calendar
 from ._carry_books import BookReads, books_of
 from ._carry_start import REFERENCES_KEY
 from ._gtt_book import Seen, gtt_rows, seen_of
+from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED
+from ._preflight_carry import missed_days
 from ._types import Purpose
 from .journal import Journal
 
@@ -38,36 +48,84 @@ def may_have_fired(held: Any, books: BookReads, journal: Journal) -> bool:
     fired by `books` (a `_carry_books.BookReads`), against the save's reference read
     through `journal` (module docstring). Raises JournalError when the journal cannot be
     read."""
-    read = (books.gttbook, books.positionbook, books.orderbook, books.tradebook)
-    if held.save_day is None or any(book is None for book in read):
+    if held.save_day is None:
         return False
+    return bool(fired_by_fall(held.name, held.save_day, held.gtts, books, journal))
+
+
+def fired_by_fall(
+    name: str,
+    save_day: Any,
+    gtts: Iterable[Any],
+    books: BookReads | None,
+    journal: Journal,
+    other_units: Mapping[int, int] | None = None,
+) -> dict[int, int]:
+    """The journal's stop GTTs of `gtts` that may have fired by `books` (module
+    docstring), by `seq`, with the units each fired by: gone or triggered in the GTT book,
+    the leg moved by exactly the GTT's units on its side, or by its `other_units` (by
+    `seq`: a cut under way), from strategy `name`'s save of `save_day`'s settled reference.
+    None of them with no books or with any of them unread. Raises JournalError when the
+    journal cannot be read."""
+    if books is None:
+        return {}
+    read = (books.gttbook, books.positionbook, books.orderbook, books.tradebook)
+    if any(book is None for book in read):
+        return {}
     rows = gtt_rows(books.gttbook)
-    saved = journal.rms_state(held.name, day=held.save_day) or {}
+    saved = journal.rms_state(name, day=save_day) or {}
     references = saved.get(REFERENCES_KEY) or []
     if rows is None or len(references) != 1 or not references[0].get("settled"):
-        return False
+        return {}
     reference = references[0]
-    for gtt in held.gtts:
+    fired = {}
+    for gtt in gtts:
         if gtt.purpose is not Purpose.STOP or gtt.trigger_id is None:
             continue
         if seen_of(rows, gtt.trigger_id) not in _MAY_HAVE_FIRED:
             continue
-        if _moved_by(gtt, reference, books):
-            return True
-    return False
+        others = (
+            () if other_units is None or gtt.seq not in other_units else (other_units[gtt.seq],)
+        )
+        for units in (gtt.terms.quantity, *others):
+            if _moved_by(gtt, units, reference, books):
+                fired[gtt.seq] = units
+                break
+    return fired
 
 
-def _moved_by(gtt: Any, reference: Mapping[str, Any], books: BookReads) -> bool:
-    """Whether the books show `gtt`'s leg moved from `reference` by exactly its units on
-    its side (a SELL lowers the units, a BUY raises them)."""
+def _moved_by(gtt: Any, units: int, reference: Mapping[str, Any], books: BookReads) -> bool:
+    """Whether the books show `gtt`'s leg moved from `reference` by exactly `units` on its
+    side (a SELL lowers the units, a BUY raises them)."""
     leg = (reference["symbol"], reference["exchange"], reference["product"])
     if leg != (gtt.symbol, gtt.exchange, gtt.product):
         return False
     found = books_of(books, leg)
     if found.units is None:
         return False
-    signed = gtt.terms.quantity if gtt.terms.side == "BUY" else -gtt.terms.quantity
+    signed = units if gtt.terms.side == "BUY" else -units
     return found.units == int(reference["units"]) + signed
 
 
-__all__ = ["may_have_fired"]
+def fired_after_save(
+    spec: Any,
+    journal: Journal,
+    days: tuple[dt.date, dt.date],
+    rows: Mapping[int, Any],
+    books: BookReads | None,
+    calendar: Calendar,
+    other_units: Mapping[int, int] | None = None,
+) -> tuple[dict[int, int], tuple[str, ...]]:
+    """For the rebuild of strategy `spec`'s session of the first of `days` at the start of
+    the second (module docstring): the journal's stop GTTs of its save (`rows`) that fired
+    after the save by the leg's fall in the start's `books`, with the units each fired by
+    (`fired_by_fall`, given each cut under way's `other_units`), and the flags their fills
+    carry: `price_unverified`, and `missed_day` when a trading day between the two was
+    missed. Raises JournalError when the journal cannot be read."""
+    day, today = days
+    fell = fired_by_fall(spec.name, day, rows.values(), books, journal, other_units)
+    missed = missed_days(spec.exchange, day, today, calendar)
+    return fell, (PRICE_UNVERIFIED, MISSED_DAY) if missed else (PRICE_UNVERIFIED,)
+
+
+__all__ = ["fired_after_save", "fired_by_fall", "may_have_fired"]

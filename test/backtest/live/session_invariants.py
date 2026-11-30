@@ -67,6 +67,7 @@ from session_invariants_end import (
     books_agree,
     closing_now,
     gtt_stops,
+    missed_children,
     no_orphan,
     working_at_the_end,
 )
@@ -160,7 +161,7 @@ def _check(session: SessionTrace, fake: FakeOpenAlgo) -> None:
     if BOOKS_AGREE not in waived and last.outcome is not None:
         books_agree(last, closing, held)
     if SUM_RULE not in waived:
-        sum_rule(changes, mine)
+        sum_rule(changes, mine, missed_children(fake, last.mode))
     if ONE_SIDE not in waived:
         one_side(changes)
     _each_run(session, fake, changes, mine)

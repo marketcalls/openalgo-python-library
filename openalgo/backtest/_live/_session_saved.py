@@ -49,7 +49,7 @@ from ._fill_comparison import COMPARED, slippage_of, strategy_rows
 from ._kill_switch import ACCOUNT_LOSS, ACCOUNT_PROFIT
 from ._plan_catch_up import INSTRUMENT
 from ._session_exits import EXIT_FAILED_LOCK
-from ._session_figures import FIGURES, SESSION_KEY
+from ._session_figures import ENDED_KEY, FIGURES, SESSION_KEY
 from ._session_gtts import GTT_REFUSED_LOCK
 from ._session_news import RECONCILE_LOCK
 from ._session_trader import Trader
@@ -58,6 +58,8 @@ from ._venue_saved import SavedOrder, read_records
 
 #: The roles of the kernel's saved orders that are leg stops (the binding's ORDER_ROLES).
 LEG_STOP_ROLE = "leg_stop"
+#: The saved status of a GTT that fired (the binding's GTT_STATES).
+TRIGGERED_STATE = "Triggered"
 #: The key of a saved state's kernel instruments (module docstring).
 KERNEL_INSTRUMENTS_KEY = "kernel_instruments"
 #: The entry locks that last the day, set again at a restart from the saved state (6.2):
@@ -118,6 +120,30 @@ class Saved:
         return str(found.get("symbol")), str(found.get("exchange"))
 
     @property
+    def gtt_ids(self) -> frozenset[int]:
+        """The kernel ids of the GTTs the saved state holds."""
+        return frozenset(self.gtt_states)
+
+    @property
+    def gtt_states(self) -> dict[int, str]:
+        """The kernel's state of each GTT the saved state holds (the binding's
+        `GTT_STATES`), by kernel id."""
+        return {
+            int(gtt["gtt"]): str(gtt.get("status")) for gtt in self.live_state.get("gtts") or []
+        }
+
+    @property
+    def resting_as_gtt(self) -> frozenset[int]:
+        """The saved kernel orders that rest as a GTT not fired yet (a strategy's
+        `validity="gtt"` order): no order of the broker's, so their GTT is taken back
+        (`_session_restore_gtts`), never the order."""
+        return frozenset(
+            int(gtt["order"])
+            for gtt in self.live_state.get("gtts") or []
+            if gtt.get("order") is not None and gtt.get("status") != TRIGGERED_STATE
+        )
+
+    @property
     def locks(self) -> frozenset[str]:
         """The saved entry locks that last the day (`DAY_LOCKS`)."""
         return frozenset(self.live_state.get("desk", {}).get("entry_locks", [])) & DAY_LOCKS
@@ -162,11 +188,21 @@ def save(session: Any, trader: Trader) -> None:
     session.parts.journal.put_rms_state(trader.name, saved, day=session.parts.spec.day)
 
 
-def save_session(session: Any, *, unprotected_s: float | None = None, named: int = 0) -> None:
+def save_session(
+    session: Any,
+    *,
+    unprotected_s: float | None = None,
+    named: int = 0,
+    stopped_by: str | None = None,
+) -> None:
     """Save `session`'s own counts of the day to journal L (module docstring), with the
-    close's `unprotected_s` and `named` mismatches (`DayFigures.session_counts`). Raises
-    JournalError when the journal cannot write them."""
+    close's `unprotected_s` and `named` mismatches (`DayFigures.session_counts`), and, at
+    the close, how this start ended (`stopped_by`, with its number: `ENDED_KEY`), which
+    every save before the close leaves out. Raises JournalError when the journal cannot
+    write them."""
     counts = session.figures.session_counts(session, unprotected_s=unprotected_s, named=named)
+    if stopped_by is not None:
+        counts[ENDED_KEY] = {"start": session.parts.journal_session.starts, "by": stopped_by}
     session.parts.journal.put_rms_state(SESSION_KEY, counts, day=session.parts.spec.day)
 
 

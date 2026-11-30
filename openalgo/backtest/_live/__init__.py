@@ -53,37 +53,51 @@ same bars, priced by `_session_slippage`); `_exit_reasons` names why an order cl
 position. The order worker's GTT parts (20-positional-live 3) are `_gtt_send` (each GTT
 request sent journal first and confirmed, `_gtt_send_confirm`, by the GTT book,
 `_gtt_confirm`, and by the order book, `_gtt_checks`) and `_gtt_follow` (the GTTs the
-broker holds followed, what it takes in `_gtt_follow_intake`, each one's record
+broker holds followed, what it takes in `_gtt_follow_intake`, a stop GTT place a crash
+caught under way judged at a restart's first read `_gtt_follow_unanswered`, each one's record
 `_gtt_followed`, a fired GTT's child found, `_gtt_child`, each finding posted,
 `_gtt_outcomes`), on `_gtt_calls` and `_gtt_reads`; a GTT's leg's units are
-judged against its reference by `_gtt_units` (the session's own fills on a leg, settled or
-not, are the order path's `_own_fills`); their values
+judged against its reference by `_gtt_units` (a leg's stop GTT whose leg the account holds
+none of on a later day is closed as fired by `_gtt_flat`; the session's own fills on a leg,
+settled or not, are the order path's `_own_fills`); their values
 are `_gtt_types` and the book's rows `_gtt_book`; `_gtt_flight` holds a leg in flight for
 the reconciler while its GTT's fate is open. The loop's GTT parts (20-positional-live 2,
 3; unit N3b) are `_venue_gtts` (each strategy's GTT map: the kernel's GTT commands as GTT
-requests, each answer and finding as its kernel call), `_session_gtts` (what the session
-does around each), `_venue_children` and `_order_children` (a fired GTT's child followed
-as an order, in the venue map and on the order path), `_stops_gtt` (a CNC or NRML
+requests, each answer and finding as its kernel call, what that did `_venue_gtt_handled`),
+`_session_gtts` (what the session does around each), `_venue_children` and
+`_order_children` (a fired GTT's child followed as an order, in the venue map and on the
+order path), `_stops_gtt` (a CNC or NRML
 leg's stop GTT as the stops supervisor sees it), `_reconcile_guard_gtt` (the exit guard's
 rules for a leg's GTT calls) and `_session_restore_gtts` (the GTTs a same-day restart
-takes back); the end of the day is
+takes back; a leg a GTT that fired while no session ran explains is judged by
+`_restart_fired`, and the follower takes the day's saves' references from
+`_restart_references`, and a start's read that shows a leg holding exactly the session's
+units from `_restart_held`, and a stop GTT place under way that fired while no session ran
+is judged by `_restart_unanswered`; the books a start reads are `_restart_reads`'); the end
+of the day is
 `_session_day_end`, the legs carried past the close and their day-close records
 `_session_carry`, and the worker's GTT requests `_worker_gtts`. What a start continues
 from earlier days (20-positional-live 4; unit N5a) is read by `_carry_open` (with
 `_carry_start`'s values) before the preflight, judged against the broker's books by
 `_restart_carried`, restored into the kernel by `_carry_restore`, named in the banner by
-`_carry_lines` and at the close by `_carry_close`; the alert of a resumed leg without its
-stop is `_restart_stops`. What a session of an earlier day that stopped without its record
+`_carry_lines` (a start line's stop words: `_start_stop_words`) and at the close by
+`_carry_close`; the alert of a resumed leg without its stop is `_restart_stops`, and what a
+leg whose stop GTT is not confirmed asks of the operator by the account's units
+`_stops_untold`. What a session of an earlier day that stopped without its record
 holds is judged by `_carry_unrecorded` against the books `_carry_books` reads (whether a
 stop GTT of it may have fired: `_carry_fired`), and rebuilt from its last save and the
 journal's updates as that day's record by `_carry_rebuild` (its GTTs:
-`_carry_rebuild_gtts`; what a close's record adds: `_carry_rebuild_record`; unit N5c). A
+`_carry_rebuild_gtts`, and what became of each once it rested: `_carry_rebuild_fates`;
+what a close's record adds: `_carry_rebuild_record`; its words: `_carry_rebuild_words`;
+unit N5c). A
 CNC or NRML leg under `positional_stops="rearm_daily"` (20-positional-live 6; unit N5b)
 is `_session_rearm`'s (its warnings at every start and close), a future the exchange
 settles on the session's day `_session_expiry`'s, and a daily or longer strategy's bars
 and pre-open decision (20-positional-live 8) `_plan_daily`'s and `_session_pre_open`'s,
 the bar due at a start `_pre_open_due`'s. A stock future or option, which `bt.live` does
-not trade yet, is refused in `_plan_stock`'s words. The alert of a session whose mode
+not trade yet, is refused in `_plan_stock`'s words; `positional_stops` as a dict is read by
+`_plan_stops`, and the session's own `bt.live` arguments are checked by
+`_plan_arg_checks`. The alert of a session whose mode
 guard locked is `_session_breach`'s. OpenAlgo's product
 names are `.._products`'.
 

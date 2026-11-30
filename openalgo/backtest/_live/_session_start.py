@@ -49,9 +49,11 @@ from ..strategy import Strategy
 from ._carry_open import open_carry
 from ._carry_start import CarryAtStart, preflight_terms
 from ._journal_file import DEFAULT_BUSY_TIMEOUT_S
+from ._locked_entries import STARTING_LOCK
 from ._preflight_carry import refuse_kept
 from ._preflight_plan import WARNING
-from ._restart_books import judge_start, read_start
+from ._restart_books import judge_start
+from ._restart_reads import read_start
 from ._session_account import Opened, open_account
 from ._session_banner import BANNER_ALERT_LINES, banner_lines
 from ._session_figures import DayFigures
@@ -79,8 +81,6 @@ from .worker import JournalTarget
 LOGIN_RETRY_EVERY_S = 60.0
 #: The IST time from which a broker still not logged in is alerted (08-live-trading 7).
 LOGIN_ALERT_AT = "09:00"
-#: The entry lock of the start phase (3.1 steps 11 to 15).
-STARTING_LOCK = "starting"
 #: The event naming the later days OpenAlgo's holidays and the package calendar disagree
 #: on (18-multi-strategy 12.2; `_preflight_calendar`).
 CALENDAR_DISAGREES = "calendar_disagrees"

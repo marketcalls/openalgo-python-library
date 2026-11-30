@@ -27,11 +27,12 @@ the close) is `_reconcile_guard_held`'s.
 
 **Awaiting a read** (`await_read`): the safe stop's flatten and each square-off ask for a
 book read first, since a sale by hand after the last read is not known yet (and so does a
-restart whose start books no longer describe a leg: `Reconciler.differs_at_start`). Until a
+restart whose start books no longer describe a leg, `Reconciler.differs_at_start`, or that
+found a GTT entry of the leg fired or gone, `Reconciler.entry_fired_at_start`). Until a
 comparison of a read begun after the request has come (`read`), the leg's exit
 placements, entries against its position and the cancel of its stop are held; a stop
-placed again is not (it rests until triggered). The comparison then guards the leg, or
-lets them go.
+order placed again is not (it ends with the day), while a stop GTT's place is
+(`_reconcile_guard_gtt`). The comparison then guards the leg, or lets them go.
 
 **A leg's stop GTT** (a CNC or NRML leg, 20-positional-live 7.2): the same rules hold its
 GTT calls, the cancel of its stop GTT as the cancel of a stop, a stop GTT placed again or
@@ -72,7 +73,7 @@ from typing import Any
 
 from ._gtt_types import GttRequest
 from ._order_state import ENTRY_PURPOSES
-from ._reconcile_guard_gtt import gtt_holds, gtt_takes_away
+from ._reconcile_guard_gtt import bind_only, gtt_holds, gtt_takes_away
 from ._reconcile_guard_held import HeldRequests
 from ._reconcile_rules import exit_room, reduces
 from ._session_exits import EXIT_PURPOSES
@@ -155,13 +156,18 @@ class ExitGuard(HeldRequests):
             self._release(name)
 
     def admit(self, requests: Sequence[Any]) -> list[Any]:
-        """`requests` but those the guard holds (module docstring), in order."""
+        """`requests` but those the guard holds (module docstring), in order; for a held
+        place of a stop GTT under way since before a restart, its copy that only binds what
+        the broker holds (`_reconcile_guard_gtt.bind_only`) before the end."""
         admitted = []
         for request in requests:
-            if self._holds(request):
-                self._hold(request)
-            else:
+            if not self._holds(request):
                 admitted.append(request)
+                continue
+            self._hold(request)
+            probe = bind_only(request)
+            if probe is not None and not self._ended:
+                admitted.append(probe)
         return admitted
 
     def end(self) -> None:

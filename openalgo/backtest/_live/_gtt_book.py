@@ -5,7 +5,8 @@ value whatever field the trigger was sent in.
 
 The answer is read as the SDK returns it (openalgo/gtt.py, `gttorderbook`: `data`, a list
 of rows with `trigger_id`, `status`, `symbol`, `exchange`, `trigger_prices` and `legs`,
-the sandbox's legs naming `triggered_order_id`; services/gtt_orderbook_service.py). A
+the sandbox's legs naming `triggered_order_id` and its rows the `strategy`;
+services/gtt_orderbook_service.py). A
 SINGLE GTT has one trigger and one leg. A book that is not a success, or a row that
 names no GTT, makes the whole read unreadable: a failed read is never taken as a GTT gone
 (7.1). A row that names its GTT but whose terms cannot be read (a broker that wrote no leg,
@@ -76,7 +77,8 @@ class GttRow:
     trigger prices (rupees, as the book lists them), its first leg's side, units, limit
     (rupees) and product, and in the sandbox the child order it placed (None before it
     fired, and on a broker's book, which never names it); `readable` False for a row whose
-    terms could not be read (no triggers, no units: it shows no terms and has no shape)."""
+    terms could not be read (no triggers, no units: it shows no terms and has no shape);
+    the strategy the sandbox's row names (`strategy`, "" on a broker's book)."""
 
     trigger_id: str
     status: str
@@ -89,6 +91,7 @@ class GttRow:
     product: str
     child_order_id: str | None = None
     readable: bool = True
+    strategy: str = ""
 
     @property
     def seen(self) -> Seen:
@@ -166,6 +169,7 @@ def _row(raw: Mapping[str, Any], trigger_id: str) -> GttRow | None:
         limit=limit,
         product=str(leg.get("product") or "").upper(),
         child_order_id=str(child) if child else None,
+        strategy=str(raw.get("strategy") or ""),
     )
 
 

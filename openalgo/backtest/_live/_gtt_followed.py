@@ -13,12 +13,14 @@ Times are UTC nanoseconds, prices rupees, quantities signed whole units.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .._series import ist_time
 from ._gtt_book import GttRow, Seen
 from ._gtt_reads import LegKey
 from ._gtt_types import GttEvent, GttOutcome
-from ._journal_gtt_rows import GttBinding, GttTerms
+from ._journal_gtt_rows import GttBinding, GttState, GttTerms
 
 #: How each ending the book shows is noted, and the outcome it is.
 ENDINGS = {
@@ -50,6 +52,12 @@ class Followed:
     def leg(self) -> LegKey:
         """The leg the GTT holds: (symbol, exchange, product)."""
         return self.gtt.symbol, self.gtt.exchange, self.gtt.product
+
+    def rested_on_day_of(self, at_ns: int) -> bool:
+        """Whether the last read that showed the GTT resting was on the IST day of `at_ns`
+        (UTC ns); False when no read showed it resting."""
+        rested = self.active_ns
+        return rested is not None and ist_time(rested).date() == ist_time(at_ns).date()
 
 
 def other_terms(followed: Followed, row: GttRow) -> str:
@@ -86,6 +94,17 @@ def unknown_status(followed: Followed, row: GttRow) -> str:
     )
 
 
+def went_modifying(states: Sequence[GttState]) -> bool:
+    """Whether a GTT whose journal took `states` (oldest first) went from the book or
+    fired with a modify of it under way: its last state before it was noted TRIGGERED is
+    MODIFYING (the crash caught the modify, which may have reached the broker: the review
+    of unit N5d, round 4)."""
+    left = list(states)
+    while left and left[-1] is GttState.TRIGGERED:
+        left.pop()
+    return bool(left) and left[-1] is GttState.MODIFYING
+
+
 def outcome_of(
     followed: Followed,
     event: GttEvent,
@@ -119,4 +138,4 @@ def outcome_of(
     )
 
 
-__all__ = ["ENDINGS", "Followed", "other_terms", "outcome_of", "unknown_status"]
+__all__ = ["ENDINGS", "Followed", "other_terms", "outcome_of", "unknown_status", "went_modifying"]

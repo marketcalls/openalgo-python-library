@@ -13,7 +13,13 @@ step 11 once the plan's catch-up is done, for a strategy with nothing saved toda
 - **The GTTs** are taken back into the strategy's GTT map by the journal's GTT the record
   binds each to (`_carry_start.BINDINGS_KEY`): one still bound at the broker is followed
   as before; one whose place was under way at the close is settled by the order worker as
-  an unanswered place (`settle_place`, the lead's ruling N5a-5); one the journal ended
+  an unanswered place (`settle_place`, the lead's ruling N5a-5), but for one the start's
+  first read of the GTT book took as gone, its leg flat at the broker (`_gtt_flat`, the
+  lead's ruling 9 of 2026-11-30: TRIGGERED in the journal with no trigger ID), which is
+  taken back as bound to its journal GTT, so the follower's findings apply; one whose modify was
+  under way (the journal's modifying) is settled by the order worker to the terms the
+  kernel restored it on, by the GTT book before anything is sent (`_gtt_send`; the review
+  of unit N5d, round 3); one the journal ended
   today (the start's read of the GTT book found it ended: its finding, on its way to the
   loop, applies it) is taken back as bound; one it ended on an earlier day (after that
   day's close) ended outside the session, so the kernel places the leg's stop again (as
@@ -52,10 +58,13 @@ _BOUND = frozenset({GttState.PLACED, GttState.ACTIVE, GttState.TRIGGERED})
 _ENDED_UNFIRED = frozenset({GttState.ENDED, GttState.CANCELLED})
 
 
-def restore_carried(session: Any, trader: Trader, carried: Carried) -> None:
+def restore_carried(session: Any, trader: Trader, carried: Carried) -> list[GttRequest]:
     """Restore what `trader` carries (module docstring) into its kernel session; `session`
-    is the `_session_loop.Session`. Raises LiveError when the kernel refuses the carried
-    state."""
+    is the `_session_loop.Session`. Returns the GTT requests that settle what was under way,
+    for the restart to hand the order worker once the exit guard knows the leg (the start's
+    difference acted on: `_session_restore`), so a settle that sends is held for units the
+    books do not show, as the kernel's own commands are. Raises LiveError when the kernel
+    refuses the carried state."""
     record = carried.record
     try:
         ids = call(trader.engine.restore_carried_state, record.carried)
@@ -71,7 +80,7 @@ def restore_carried(session: Any, trader: Trader, carried: Carried) -> None:
         seq = seqs.get(int(old))
         row = None if seq is None else session.parts.journal.gtt(seq)
         requests += _take_back(session, trader, int(new), row)
-    session.hand_over(requests)
+    return requests
 
 
 def _take_back(session: Any, trader: Trader, gtt_id: int, row: GttBinding | None) -> list[Any]:
@@ -81,7 +90,9 @@ def _take_back(session: Any, trader: Trader, gtt_id: int, row: GttBinding | None
     view = call(trader.engine.gtt, gtt_id)
     if gtts is None or view is None:
         return []
-    bound = row is not None and row.trigger_id is not None and row.state in _BOUND
+    bound = row is not None and row.state in _BOUND
+    # A place under way taken as gone by the start's read has no trigger ID (module docstring).
+    bound = bound and (row.trigger_id is not None or row.state is GttState.TRIGGERED)
     # One the start's read of the GTT book ended today: its finding, on its way to the
     # loop, applies it through the GTT map.
     ended_today = row is not None and ist_time(row.changed_ns).date() == session.parts.spec.day
@@ -90,6 +101,9 @@ def _take_back(session: Any, trader: Trader, gtt_id: int, row: GttBinding | None
         return []
     if row is not None and row.state is GttState.REQUESTED:
         return settle_place(gtts, view, row)
+    if row is not None and row.state is GttState.MODIFYING and row.trigger_id is not None:
+        gtts.take_back(view, seq=row.seq, trigger_id=row.trigger_id, unsettled=False, settling=True)
+        return gtts.requests({**view, "command": "modify_gtt"})
     if row is not None and row.state in _ENDED_UNFIRED:
         gtts.take_back(view, seq=row.seq, trigger_id=row.trigger_id or "", unsettled=False)
         call(trader.engine.apply_gtt_cancelled, gtt_id)

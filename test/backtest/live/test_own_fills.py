@@ -156,3 +156,39 @@ def test_the_newest_own_fill_is_when_the_last_word_with_fills_on_the_leg_was_hea
 )
 def test_a_leg_with_no_own_fill_has_no_newest_fill(orders):
     assert own_fills(orders).newest_fill_ns(LEG) is None
+
+
+#: A read made 20 s before the clock's now.
+READ_NS = NOW_NS - 20 * NS
+
+
+@pytest.mark.parametrize(
+    ("orders", "unbound", "quiet"),
+    [
+        # A fill heard 60 s ago, before the read: what own fills count now they counted
+        # then, though the lag rule would not take the read as settled.
+        ([(intent(), word(heard_s_ago=60.0))], (), True),
+        # None at all.
+        ([], (), True),
+        # Heard 10 s ago, after the read: the read did not count it.
+        ([(intent(), word(heard_s_ago=10.0))], (), False),
+        # Still working: it may fill more.
+        ([(intent(), word(OrderStatus.OPEN, filled=0))], (), False),
+        # Sent with no word yet.
+        ([(intent(), None)], (), False),
+        # An intent of the leg not bound to an order yet.
+        ([], (intent(),), False),
+    ],
+    ids=[
+        "filled before the read",
+        "no own order",
+        "filled after the read",
+        "working",
+        "no word",
+        "unbound",
+    ],
+)
+def test_own_fills_are_quiet_since_a_read_only_when_none_can_have_moved_since(
+    orders, unbound, quiet
+):
+    assert own_fills(orders, *unbound).quiet_since(LEG, READ_NS) is quiet

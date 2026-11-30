@@ -11,7 +11,10 @@ the GTT follower's findings come as `GttOutcome`s. Every GTT is a SINGLE GTT (P6
   GTT entry) and its priority; a modify or cancel names the journal's GTT it is of (`seq`,
   from the place's answer). A place that names one (`seq`) is a place the journal shows
   under way and unbound at a restart: the worker settles it as an unanswered place and
-  sends it only as that rule allows (`_gtt_send`; the lead's ruling N5a-5).
+  sends it only as that rule allows (`_gtt_send`; the lead's ruling N5a-5). Such a settle
+  that may not place the GTT again (`place_again` False: the leg's exit guard holds a new
+  place of its stop GTT, or the strategy's entries are locked) binds a GTT of its shape the
+  broker holds and places none (`_gtt_send_confirm`).
 - **An answer** to a request (`GttAnswerKind`): placed (the broker holds it, a book read
   showed it), refused with the broker's message (kept across starts when it repeats a
   refusal of an earlier day, 3.5), modified, modify refused, cancelled, cancel refused, or
@@ -87,8 +90,9 @@ class Direction(enum.Enum):
 class GttRequest:
     """One GTT call for the order worker (module docstring). `request_id` is the session's
     request number, `gtt_id` the kernel's; `seq` the journal's GTT a modify or cancel is of,
-    or a place under way since before a restart is (None for a new place). Raises LiveError
-    when the request cannot be sent as it stands."""
+    or a place under way since before a restart is (None for a new place); `place_again`,
+    whether such a settle may place the GTT again when the GTT book shows none (module
+    docstring). Raises LiveError when the request cannot be sent as it stands."""
 
     request_id: int
     action: GttAction
@@ -105,6 +109,7 @@ class GttRequest:
     direction: Direction
     priority: Priority
     seq: int | None = None
+    place_again: bool = True
 
     def __post_init__(self) -> None:
         problem = _problem(self)
@@ -174,7 +179,8 @@ class GttEvent(enum.Enum):
 class GttOutcome:
     """A finding of the GTT follower about the journal's GTT `seq` (`event`, module
     docstring), of `strategy`'s kernel GTT `gtt_id`, broker GTT `trigger_id`: for
-    TRIGGERED the child's broker `order_id`; for CHILD_MISSED the `units` and `price` of
+    TRIGGERED the child's broker `order_id` and its `units` (those of the terms it fired
+    on, 0 when the books could not show them); for CHILD_MISSED the `units` and `price` of
     the fill the position's move stands for, and its `flags`; for MISMATCH the order IDs
     that could each be its child (`candidates`); for ENDED_OUTSIDE the leg's signed units
     at the broker in the read that judged it (`held`, None for none read); `message` says
@@ -217,6 +223,20 @@ class ReadGtts:
 
 
 @dataclass(frozen=True)
+class LegHeld:
+    """The start's read of the books, begun at `read_ns` (UTC ns), showed `leg` (symbol,
+    exchange, product) holding exactly `units`, the units the session holds on it: no GTT
+    of it had moved them (`_restart_held`). The GTT follower takes it as the reference of
+    each GTT of the leg the journal holds open with none (`GttFollower.held_at_start`)."""
+
+    leg: tuple[str, str, str]
+    units: int
+    read_ns: int
+
+    priority = Priority.PROTECT
+
+
+@dataclass(frozen=True)
 class GttBookSeen:
     """The close's read of the GTT book (`ReadGtts` with `at_close`; 20-positional-live 2,
     "Day 1, the close"), as the loop takes it: when it began (UTC ns), each resting GTT's
@@ -242,6 +262,18 @@ class BindGttChild:
     kernel_order: int
 
     priority = Priority.PROTECT
+
+
+@dataclass(frozen=True)
+class PlaceFired:
+    """The start's read of the GTT book showed no GTT of the shape of the journal's stop
+    GTT `seq`, whose place a crash caught under way (REQUESTED, bound to no trigger ID), and
+    the order book one order of its child's shape placed since its place was recorded,
+    `order_id` (`_gtt_follow_unanswered`): its child, when the leg fell by exactly the GTT's
+    units (`_restart_unanswered`)."""
+
+    seq: int
+    order_id: str
 
 
 #: The FIFO key of a GTT's requests in the worker's queue: ("gtt", strategy, kernel GTT).
@@ -294,6 +326,8 @@ __all__ = [
     "GttNews",
     "GttOutcome",
     "GttRequest",
+    "LegHeld",
+    "PlaceFired",
     "ReadGtts",
     "gtt_key",
 ]

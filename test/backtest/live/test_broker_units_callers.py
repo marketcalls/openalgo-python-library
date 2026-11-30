@@ -28,7 +28,8 @@ from openalgo.backtest._live._margin_reject import MarginHolds
 from openalgo.backtest._live._order_state import HeldFill
 from openalgo.backtest._live._reconcile_act import Corrections
 from openalgo.backtest._live._reconcile_rules import Kind, leg_books
-from openalgo.backtest._live._restart_books import StartBooks, judge_start, read_start
+from openalgo.backtest._live._restart_books import judge_start
+from openalgo.backtest._live._restart_reads import StartBooks, read_start
 from openalgo.backtest._live._session_orders import TraderOrders
 from openalgo.backtest._live._stops_held import HELD_CANCEL_DECIDE_AFTER_S, HeldWords
 from openalgo.backtest._live._stops_kernel import protect

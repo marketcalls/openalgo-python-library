@@ -175,7 +175,8 @@ class Trade:
 @dataclass(frozen=True)
 class Row:
     """One order-book row: the order ID, its status, whole units, price type, trigger in
-    rupees, and the strategy it names ("" when the book names none: a broker's)."""
+    rupees, the strategy it names ("" when the book names none: a broker's), and its limit
+    price in rupees (0.0 for none)."""
 
     order_id: str
     status: OrderStatus
@@ -183,6 +184,7 @@ class Row:
     price_type: str
     trigger_price: float
     strategy: str
+    price: float = 0.0
 
     @property
     def working(self) -> bool:
@@ -365,11 +367,12 @@ def _rows(
             status = status_of(row, order_id)
             quantity = float(row["quantity"])
             trigger = float(row.get("trigger_price") or 0.0)
+            price = float(row.get("price") or 0.0)
         except (LiveError, KeyError, TypeError, ValueError):
             return None
         price_type = str(row.get("pricetype") or row.get("price_type") or "")
         strategy = str(row.get("strategy") or "")
-        read.append(Row(order_id, status, int(quantity), price_type, trigger, strategy))
+        read.append(Row(order_id, status, int(quantity), price_type, trigger, strategy, price))
     return tuple(read)
 
 

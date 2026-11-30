@@ -55,7 +55,10 @@ not it has rows.
   each parameter whose value did, or, when none did, that a value kept on the class may
   have: keep run state in `self.state` or on the instance (`self.count`), not on the
   class.
-- `summary`: the day's figures across every start of the day: `gross_pnl`, `charges`
+- `summary`: the day's figures across every start of the day: `gross_pnl` (realized, and
+  the positions still open marked at their last price), `realized_pnl` (the gross P&L the
+  closing fills realized, beside the Trades line) and `open_pnl` (the positions still open,
+  marked at their last price, the Open P&L line), `charges`
   (modelled: the broker's trade book carries none; each fill's rounded to the paisa, so a
   result's charges, its contract notes', differ from them by the notes' rounding, the
   `adjustment` column of `Result.contract_notes`), `notes_charges` (what the strategies'

@@ -23,7 +23,8 @@ from test_kernel_gtts import G1, STOP_3, at, holding
 from openalgo.backtest._live._gtt_types import GttAnswer, GttAnswerKind, GttEvent, GttOutcome
 from openalgo.backtest._live._session_carry import CarriedLegs
 from openalgo.backtest._live._types import AlertKind
-from openalgo.backtest._live._venue_gtts import GttApplied, GttMap
+from openalgo.backtest._live._venue_gtt_handled import GttApplied
+from openalgo.backtest._live._venue_gtts import GttMap
 
 STRATEGY = "CncHold"
 #: The journal's number and the broker's trigger ID of the session's own stop GTT.
@@ -87,11 +88,23 @@ def test_a_finding_about_the_sessions_own_gtt_is_applied():
     assert (again["command"], again["gtt_id"]) == ("place_gtt", 2)
 
 
+class Stops:
+    """The part of the stops supervisor the carried legs' words use (`_stops_untold`): the
+    last read agreed with the engine, on an instrument no other strategy trades."""
+
+    def broker_units(self, trader: Any) -> int | None:
+        return None
+
+    def shared(self, trader: Any) -> bool:
+        return False
+
+
 class Session:
     """The part of a `_session_loop.Session` the carried legs use after the close."""
 
     def __init__(self, trader: Any) -> None:
         self.traders = [trader]
+        self.stops = Stops()
         self.alerts: list[tuple[AlertKind, str]] = []
         self.events: list[tuple[str, dict[str, Any]]] = []
 

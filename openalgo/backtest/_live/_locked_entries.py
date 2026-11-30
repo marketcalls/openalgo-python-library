@@ -22,6 +22,11 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterable, Sequence
 
+#: The entry lock of the start phase (16-session-design 3.1 steps 11 to 15), set and lifted
+#: by `_session_start`; the order worker settles a GTT entry's place under way through it
+#: (`_worker_send`).
+STARTING_LOCK = "starting"
+
 
 def locked_words(reasons: Sequence[str]) -> str:
     """Why an entry or add of a strategy whose entries are locked for `reasons` was not
@@ -53,4 +58,4 @@ class LockedEntries:
             return self._reasons.get(strategy, ())
 
 
-__all__ = ["LockedEntries", "locked_words"]
+__all__ = ["STARTING_LOCK", "LockedEntries", "locked_words"]

@@ -28,7 +28,7 @@ from carry_samples import (
 from crash_samples import GTT_CALLS, SENDS, crashed_world, rebuilt_line
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES, calls, gtt_world, gtts
-from restart_samples import crash_at, crashing, run_to_crash
+from restart_samples import Crash, crash_at, crashing, run_to_crash
 from session_samples import NS, StopFlag, alerts
 from stops_samples import at_price
 from test_session_carry_crash_more import CncLimitEntry, journal_the_fill
@@ -38,6 +38,7 @@ from openalgo.backtest._live._journal_gtt_rows import GttState
 from openalgo.backtest._live._result_build import session_result
 from openalgo.backtest._live._types import LOGGER_NAME
 from openalgo.backtest._live._worker_gtts import WorkerGtts
+from openalgo.backtest._live.journal import Journal
 
 DAY2_START, DAY3_START = on(DAY2, 14, 40, 5), on(DAY3, 14, 40, 5)
 
@@ -45,6 +46,14 @@ DAY2_START, DAY3_START = on(DAY2, 14, 40, 5), on(DAY3, 14, 40, 5)
 @pytest.fixture(autouse=True)
 def _logs(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+
+
+def active_only(world, options):
+    """Without history rows, the sandbox's GTT book lists active GTTs only too, as one
+    OpenAlgo server's sandbox was seen to on 2026-11-27 (`positional_samples.BOOKS` makes
+    only the broker's book so)."""
+    if not options.get("history", True):
+        world.fake.sandbox_gtt_book_active_only()
 
 
 def fired_with_its_child_unbound(
@@ -58,6 +67,7 @@ def fired_with_its_child_unbound(
     SBIN trades at 493.00 after the crash, which fills the child. The exchange's close
     cancels it otherwise. SBIN trades at 500.00 again from Tuesday's start."""
     world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, trades_until=(15, 32), **options)
+    active_only(world, options)
     world.trace.waive("protected", "the session crashed: its windows end with it")
     world.trace.waive("no orphan", "the session crashed with the fired GTT's child working")
     world.trace.waive("books agree", "the session crashed before the child was bound")
@@ -118,12 +128,14 @@ def test_a_stop_gtt_fired_with_its_child_unbound_at_the_crash_is_carried_and_pla
 
 @MODES
 @BOOKS
-def test_a_stop_gtt_fired_with_its_child_unbound_that_filled_after_the_crash_locks_entries(
+def test_a_stop_gtt_fired_with_its_child_unbound_that_filled_after_the_crash_is_recorded(
     make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
 ):
-    # The child filled before the exchange's close: the broker holds none of the 10 units
-    # the rebuilt record carries, a reconciliation mismatch at the start: entries locked,
-    # nothing exited, no stop GTT placed for units the account does not hold.
+    # The child filled at 493.00 before the exchange's close: the broker holds none of the
+    # leg's 10 units, a fall by exactly the GTT's units from the save's settled read (10
+    # units at 14:44:36, the GTT resting then). The rebuild records the child's 10 units
+    # at its 492.00 limit, flagged price_unverified (the lead's ruling N5d-1), and the
+    # record carries nothing: Tuesday's start locks nothing and sends nothing.
     world = fired_with_its_child_unbound(
         make_fake_openalgo,
         monkeypatch,
@@ -133,15 +145,130 @@ def test_a_stop_gtt_fired_with_its_child_unbound_that_filled_after_the_crash_loc
         history=history,
     )
     world.trace.waive("isolation", "the child of the fired GTT filled with no session running")
+    (trigger_id,) = [gtt.trigger_id for gtt in world.fake.gtts(world.fake.mode)]
     assert held(world) == 0
     to_day(world, DAY2)
     world.stop_at(on(DAY2, 14, 46))
 
     outcome = world.run(CncKept)
 
+    assert (
+        f"CncKept: its stop GTT {trigger_id}: it fired before the session stopped with its "
+        "child order not recorded, and the books show the leg fallen by its units: its 10 "
+        "units are recorded at its limit, 492.00, flagged price_unverified"
+    ) in world.lines
     assert [c for c in calls(world, *GTT_CALLS, *SENDS) if c.ts_ns >= DAY2_START] == []
-    assert any(lock.reason == "reconciliation" for lock in outcome.locks)
+    assert not any(lock.reason == "reconciliation" for lock in outcome.locks)
+    assert outcome.open_positions == ()
     assert held(world) == 0
+    assert not alerts(caplog, "error")
+    with journal_of(world) as journal:
+        assert journal.open_gtts() == []
+
+
+def gone_after_the_save(make_fake_openalgo, monkeypatch, tmp_path, *, child_fills, **options):
+    """Monday's session whose stop GTT fires on a trade at 14:45:20 (496.00, which the
+    child's 492.00 limit sells at, or 491.00, below it), after the 14:45:01 save: the
+    follower finds it gone and the journal notes it triggered, and the process dies right
+    then, before the loop takes the finding (the save holds the GTT resting). A child that
+    did not fill is cancelled by the exchange's close."""
+    world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, trades_until=(15, 32), **options)
+    active_only(world, options)
+    world.trace.waive("protected", "the session crashed: its windows end with it")
+    world.trace.waive("no orphan", "the session crashed with the fired GTT's child working")
+    world.trace.waive("books agree", "the session crashed before the child was found")
+    world.trace.waive("isolation", "the child of the fired GTT works with no session running")
+    crashing(monkeypatch)
+    noted = Journal.set_gtt_state
+
+    def note_then_end(journal, seq, state, **kwargs):
+        noted(journal, seq, state, **kwargs)
+        if state is GttState.TRIGGERED:
+            raise Crash("the process ends as the journal notes the GTT gone")
+
+    monkeypatch.setattr(Journal, "set_gtt_state", note_then_end)
+    at_price(world, on(DAY1, 14, 45, 20), 496.0 if child_fills else 491.0)
+    run_to_crash(world, CncKept)
+    monkeypatch.setattr(Journal, "set_gtt_state", noted)
+    client = world.fake.client()
+    for order in world.fake.orders(world.fake.mode):
+        if order.status == "open":
+            client.cancelorder(order_id=order.order_id, strategy=order.strategy)
+    at_price(world, DAY2_START, 500.0)
+    world.day, world.stop, world.feed = DAY1, StopFlag(), None
+    return world
+
+
+@MODES
+@BOOKS
+def test_a_stop_gtt_gone_after_the_save_whose_child_filled_is_recorded_at_its_limit(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
+):
+    # The leg fell by exactly the GTT's 10 units from the save's settled read, which
+    # confirms the GTT (resting at that read by its state history, triggered now): the
+    # record carries it, and Tuesday's follower finds it gone with no child of today and
+    # records the fire at the child's 492.00 limit, flagged price_unverified, counted in
+    # Tuesday's figures (20-positional-live 4.3); nothing is sent and nothing locked.
+    world = gone_after_the_save(
+        make_fake_openalgo,
+        monkeypatch,
+        tmp_path,
+        child_fills=True,
+        analyzer=analyzer,
+        history=history,
+    )
+    (trigger_id,) = [gtt.trigger_id for gtt in world.fake.gtts(world.fake.mode)]
+    with journal_of(world) as journal:
+        assert [g.state for g in journal.open_gtts()] == [GttState.TRIGGERED]
+    assert held(world) == 0
+    to_day(world, DAY2)
+    world.stop_at(on(DAY2, 14, 46))
+
+    outcome = world.run(CncKept)
+
+    sold = [(f.units, f.price, f.flags) for f in outcome.fills if f.action == "SELL"]
+    assert sold == [(10, 492.0, ("price_unverified",))]
+    (warned,) = alerts(caplog, "warn")
+    assert f"stop GTT {trigger_id} of SBIN NSE fired and its child order was not found" in warned
+    assert [c for c in calls(world, *SENDS) if c.ts_ns >= DAY2_START] == []
+    assert outcome.open_positions == ()
+    assert {lock.reason for lock in outcome.locks} <= {"starting", "operator_stop"}
+    assert not alerts(caplog, "error")
+
+
+@MODES
+@BOOKS
+def test_a_stop_gtt_gone_after_the_save_whose_child_did_not_fill_is_never_taken_as_fired(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer, history
+):
+    # The child's limit was not reached and the close cancelled it: the leg holds its 10
+    # units, so nothing is recorded as a fill. The record carries the leg with its GTT, which
+    # its save's settled read confirms resting (its state history, the lead's ruling N5d-1);
+    # Tuesday's follower finds it ended with the units unchanged: protected again with one
+    # stop GTT, whether the book shows it gone or triggered (it last rested on Monday, and
+    # Tuesday's order book holds no child of it: Monday's DAY child ended with Monday's
+    # close; the review of unit N5d, round 5, finding 2). Nothing is ever sold.
+    world = gone_after_the_save(
+        make_fake_openalgo,
+        monkeypatch,
+        tmp_path,
+        child_fills=False,
+        analyzer=analyzer,
+        history=history,
+    )
+    assert held(world) == 10
+    to_day(world, DAY2)
+    world.stop_at(on(DAY2, 14, 46))
+
+    outcome = world.run(CncKept)
+
+    later = [c for c in calls(world, *SENDS) if c.ts_ns >= DAY2_START]
+    assert [c.what for c in later if c.what == "placeorder"] == []
+    assert len([g for g in gtts(world) if g[0] == "active"]) <= 1
+    assert held(world) == 10
+    assert [c.what for c in later] == ["placegttorder"]
+    assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 497.0, "SELL")]
+    assert not any(lock.reason == "gtt_unresolved" for lock in outcome.locks)
 
 
 @MODES
@@ -229,7 +356,10 @@ def test_a_crash_in_a_replaces_place_continued_the_next_day_places_the_replaceme
     (position,) = outcome.open_positions
     assert (position.units, position.stop_confirmed) == (10, True)
     assert held(world) == 10
-    assert not alerts(caplog, "error")
+    # The one ERROR alert is the start's: the 10 units have no confirmed stop while it
+    # settles the place under way (the lead's ruling 14 of 2026-11-30).
+    (error,) = alerts(caplog, "error")
+    assert "10 units of SBIN NSE have no confirmed stop" in error and "being settled" in error
 
 
 @MODES
@@ -240,8 +370,9 @@ def test_a_leg_carried_without_its_stop_gtt_and_held_back_by_a_mismatch_is_count
     # 14:45:30; the process dies at 14:46 before its stop GTT is placed. 4 of the 10 units
     # are sold by hand. Tuesday's start carries the 10 units without a stop GTT, finds the
     # books at 6 (a mismatch: entries locked, nothing exited) and holds the stop GTT back:
-    # the leg is unprotected with its stop held from the start, and the warning says why,
-    # not that it was opened with no stop.
+    # the leg is unprotected with its stop held from the start, for the 6 units the account
+    # holds (the lead's ruling 11 of 2026-11-30), and the warning says why, not that it was
+    # opened with no stop.
     world = gtt_world(
         make_fake_openalgo, monkeypatch, tmp_path, trades_until=(14, 47), analyzer=analyzer
     )
@@ -272,7 +403,7 @@ def test_a_leg_carried_without_its_stop_gtt_and_held_back_by_a_mismatch_is_count
     assert [c for c in calls(world, *SENDS) if c.ts_ns >= DAY2_START] == []
     assert held(world) == 6
     (window,) = session_result(outcome).unprotected.itertuples()
-    assert (window.units, window.reason, window.from_ns) == (10, "stop held", DAY2_START)
+    assert (window.units, window.reason, window.from_ns) == (6, "stop held", DAY2_START)
     assert (
         "CncLimitEntry: its position of 10 SBIN NSE has no stop at the broker: its stop GTT "
         "is held back while OpenAlgo's books show another position (a reconciliation mismatch)"

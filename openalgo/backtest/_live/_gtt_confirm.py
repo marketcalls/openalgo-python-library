@@ -30,7 +30,15 @@ the GTT cannot be read (`Seen.UNREADABLE`) is no miss: it says nothing of the GT
   N3a's review round 6) against the leg's latest reference made before the place was
   sent (the lead's ruling M3 on round 5: `GttFollower.placing`); or the order book holds
   an order of its child's shape placed since its send (FIRED_CHECK: the sender reads the
-  order book, `_gtt_checks.again_verdict`).
+  order book, `_gtt_checks.again_verdict`). But on a later trading day than its send, a
+  stop GTT's place whose one row of its shape is triggered, with no row on its instrument
+  that cannot be read and the leg's units unchanged since its reference (the review of unit
+  N5d, round 6, finding 2; the lead's ruling 2 of 2026-11-30): it fired on an earlier day,
+  or never landed and that row is another's of its shape. It is bound to that row, and the
+  follower judges it as any GTT that last rested on an earlier day (`_gtt_outcomes.gone`):
+  with no child in today's order book it ended outside the session, and the leg is
+  protected again (one stop GTT placed, or an exit flagged stop_crossed when the price is
+  past the stop); a child found today is its fire's.
   A fall is judged only on a settled read: once misses decide, a read made while the
   session's own fills on the leg had not settled (`_own_fills`), or whose units could not
   be read, judges nothing, whatever its units show; the leg is read again every
@@ -42,8 +50,12 @@ the GTT cannot be read (`Seen.UNREADABLE`) is no miss: it says nothing of the GT
   be read may be this place too: it is never placed again beside one (UNRESOLVED once
   misses decide); a row of another instrument says nothing of it.
 - **A modify** is confirmed by the read showing its trigger and units, compared by value
-  (MODIFIED). A book that leaves its row out is read again until misses decide, as for a
-  place: a broker's book can drop a row from one read. The old terms once misses decide:
+  (MODIFIED). A modify the crash caught under way (`Pending.settling`: the journal shows
+  it modifying at a restart, the review of unit N5d, round 3) is settled by the book
+  before anything is sent: its terms resting, MODIFIED; its old terms resting, it is sent
+  again (MODIFY_AGAIN); anything else as an unanswered modify's. A book that leaves its
+  row out is read again until misses decide, as for a place: a broker's book can drop a
+  row from one read. The old terms once misses decide:
   an unanswered modify the server has finished with was not made (MODIFY_REFUSED); an
   answered one, or one the server may still apply, cannot be told. A modify that cannot
   be told, or that half-applied (other terms), is cancelled and the GTT placed again
@@ -68,12 +80,14 @@ import enum
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from .._series import ist_time
 from ._gtt_book import GttRow, Seen, seen_of
 from ._gtt_reads import BookRead
 from ._gtt_types import GttAnswerKind, GttRequest
 from ._gtt_units import UNTOLD, LegUnits, UnitsSign, went
 from ._journal_gtt_rows import GttTerms
 from ._order_resolve import BROKER_WINDOW_NS, NOT_PLACED_AFTER_NS
+from ._types import Purpose
 
 #: Seconds between two reads while a call waits for its confirmation (3.1: "two reads 2
 #: seconds apart").
@@ -104,7 +118,8 @@ class Pending:
     read that misses counts (`misses_from_ns`), the reads that missed it, the order-book
     reads that found no child of a cancelled GTT, and when to read again; and when the
     first read that found the leg's units not settled was made (None: none has), from
-    which the wait for them is bounded (`units_waited_out`)."""
+    which the wait for them is bounded (`units_waited_out`); and whether it is a modify the
+    crash caught under way, settled by the book before anything is sent (`settling`)."""
 
     stage: Stage
     request: GttRequest
@@ -120,6 +135,7 @@ class Pending:
     child_reads: int = 0
     next_ns: int = 0
     units_wait_ns: int | None = None
+    settling: bool = False
 
     def units_waited_out(self, read: BookRead) -> bool:
         """Whether the wait for the leg's units to settle, which begins at `read` unless it
@@ -144,6 +160,8 @@ class Step(enum.Enum):
     CHILD_CHECK = "child_check"
     #: Read the order book for a child of an unanswered place before it is placed again.
     FIRED_CHECK = "fired_check"
+    #: A modify the crash caught under way whose GTT rests on its old terms: sent now.
+    MODIFY_AGAIN = "modify_again"
 
 
 @dataclass(frozen=True)
@@ -242,6 +260,8 @@ def _unanswered_place(
         return WAIT
     fired = [row.trigger_id for row in shaped if row.seen is Seen.TRIGGERED]
     unread = [row.trigger_id for row in rows.values() if _may_be(request, row, bound)]
+    if len(fired) == 1 and not unread and _fired_before_today(pending, read, fall):
+        return Verdict(Step.BIND, trigger_id=fired[0])
     if fired or unread or fall.sign is UnitsSign.FIRED:
         return Verdict(Step.ANSWER, GttAnswerKind.UNRESOLVED, message=_may_have(fired, unread))
     if fall.sign is UnitsSign.OTHER:
@@ -262,6 +282,15 @@ def _unanswered_place(
         words = "its place was unanswered twice and the GTT book shows neither"
         return Verdict(Step.NOT_FOUND, GttAnswerKind.UNRESOLVED, message=words)
     return Verdict(Step.FIRED_CHECK)
+
+
+def _fired_before_today(pending: Pending, read: BookRead, fall: LegUnits) -> bool:
+    """Whether the triggered row of an unanswered stop GTT place's shape fired before today
+    or is another's, as far as the read says (module docstring): the place was sent on an
+    earlier IST day than `read`, and the leg's units are unchanged since its reference."""
+    if pending.request.purpose is not Purpose.STOP or fall.sign is not UnitsSign.UNCHANGED:
+        return False
+    return ist_time(pending.sent_ns).date() < ist_time(read.read_ns).date()
 
 
 def _may_be(request: GttRequest, row: GttRow, bound: Callable[[str], bool]) -> bool:
@@ -304,6 +333,10 @@ def _modify(pending: Pending, rows: Mapping[str, GttRow], read_ns: int) -> Verdi
     old = pending.old_terms
     if old is None or not row.shows(old):
         return Verdict(Step.REPLACE, message="the GTT book shows other terms than either")
+    if pending.settling:
+        # It never reached the broker, or the broker did not make it: the same modify
+        # again leaves the GTT on its terms whichever way a late one lands.
+        return Verdict(Step.MODIFY_AGAIN)
     if _missed(pending, read_ns):
         return WAIT
     if pending.answered:

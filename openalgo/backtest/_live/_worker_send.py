@@ -30,7 +30,7 @@ a request"), split from `worker` so each module keeps one job.
 - A restart's `Settle` makes a restored order's modify or cancel unsettled, so a read
   settles it as an unanswered one (3.6); `CancelOrphan` cancels an order of the journal
   the engine does not hold (5.3), with an ERROR alert when it cannot be cancelled.
-- A `GttRequest`, `ReadGtts` and `BindGttChild` go to the worker's GTT part
+- A `GttRequest`, `ReadGtts`, `BindGttChild` and `LegHeld` go to the worker's GTT part
   (`_worker_gtts`; 20-positional-live 3).
 
 Times are UTC nanoseconds. Used by the worker's thread only.
@@ -41,6 +41,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from typing import Any
 
 from .._layout import NANOS_PER_SECOND
@@ -48,7 +49,7 @@ from ..errors import JournalError, LiveError, ModeChangedError
 from ._gtt_reads import LegKey
 from ._gtt_send import GttSender
 from ._gtt_types import GttAction, GttAnswer, GttAnswerKind, GttNews, GttRequest
-from ._locked_entries import LockedEntries, locked_words
+from ._locked_entries import STARTING_LOCK, LockedEntries, locked_words
 from ._order_answers import Outcome
 from ._order_check import OrderCheck
 from ._order_resolve import same_leg
@@ -193,11 +194,21 @@ class Sender:
 
     def _gtt_entry_locked(self, request: Any) -> bool:
         """Whether `request` places a strategy's GTT order (an entry) while its entries are
-        locked: then it is answered refused with why, never sent (`_locked_entries`)."""
+        locked: then it is answered refused with why, never sent (`_locked_entries`). A
+        place the journal shows under way since before a restart (`seq` given) is settled
+        all the same (`_gtt_send`): the GTT may rest at the broker, where refused here it
+        would be followed by no session and its child's units taken for the user's own (the
+        lead's ruling N5d-5, a crash-point sweep's finding); under a lock other than the
+        start's own it places none again (`GttRequest.place_again`; N5d review round 1)."""
         if not isinstance(request, GttRequest) or request.purpose is not Purpose.ENTRY:
             return False
         locks = self._locked.reasons(request.strategy)
         if request.action is not GttAction.PLACE or not locks:
+            return False
+        if request.seq is not None:
+            if set(locks) - {STARTING_LOCK}:
+                self._gtt_requests.execute(replace(request, place_again=False))
+                return True
             return False
         answer = GttAnswer(request, GttAnswerKind.REFUSED, message=locked_words(locks))
         self._post(GttNews(answer))

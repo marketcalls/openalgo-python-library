@@ -40,11 +40,11 @@ order and trade books, and the GTT book of every status).
   still be held and what to do (`CHECK_BY_HAND`): a save the rebuild refuses (a save the
   kernel refuses, one an earlier version wrote, an update that cannot be accounted for), a
   loose GTT (with no save, or one the rebuilt record neither binds nor found fired before
-  the session stopped), and an order that
-  opens or adds still working when the session stopped while the books show the leg other
-  than the record holds it. A CNC leg the books show held may hold units of the user's own,
-  which the books cannot tell from the strategy's (7.2): the refusal names them and the way
-  out that remains, another account name.
+  the session stopped), and an order that opens or adds still working when the session
+  stopped while the books show the leg other than the record holds it (a strategy GTT
+  order's child bound with no word of its fills among them). A CNC leg the books show held
+  may hold units of the user's own, which the books cannot tell from the strategy's (7.2):
+  the refusal names them and the way out that remains, another account name.
 
 A strategy with a save of today (`resumed_today`) is not judged at all, and no set-aside
 line is shown for it: an earlier start today passed this judgement (anything loose was
@@ -167,12 +167,11 @@ def judge(
     carry: CarryAtStart,
     rebuild: Callable[[Unrecorded, dt.date], Rebuilt],
 ) -> tuple[CarryAtStart, list[str], list[Rebuilt]]:
-    """Judge `held` against `books` (module docstring): (the carry with the banner's line
-        of each settled strategy, a refusal for each strategy nothing safe can be continued
-        of, the strategies whose session was rebuilt by `rebuild` (given the strategy and the day
-    of its save) and its record written). A
-        settled strategy's journal GTTs are ended through `journal`. Raises JournalError when
-        the journal cannot be read or written."""
+    """Judge `held` against `books` (module docstring): (the carry with the banner's line of
+    each settled strategy, a refusal for each strategy nothing safe can be continued of, the
+    strategies whose session was rebuilt by `rebuild` (given the strategy and the day of its
+    save) and its record written). A settled strategy's journal GTTs are ended through
+    `journal`. Raises JournalError when the journal cannot be read or written."""
     settled: list[str] = []
     refusals: list[str] = []
     rebuilt: list[Rebuilt] = []
@@ -206,21 +205,31 @@ def _not_continued(held: Unrecorded, done: Rebuilt, books: BookReads) -> str:
     the books show the leg other than the record holds it (its fills after the stop cannot
     be told from units of the user's own), or loose GTTs (neither bound by the record nor
     fired before the session stopped, `Rebuilt.fired`)."""
-    loose = [gtt for gtt in held.gtts if gtt.seq not in done.bound and gtt.seq not in done.fired]
+    ended = {*done.bound, *done.fired, *done.fell}
+    loose = [gtt for gtt in held.gtts if gtt.seq not in ended]
     if loose:
         return _loose_words(loose)
     if not done.opening:
         return ""
-    found = [books_of(books, leg).units for leg in held.legs]
-    if all(units == done.units for units in found):
+    found = [(leg, books_of(books, leg).units) for leg in sorted(held.legs)]
+    if all(units == done.units for _, units in found):
         return ""
-    shown = ", ".join("unreadable" if units is None else str(units) for units in found)
-    return (
+    shown = ", ".join("unreadable" if units is None else str(units) for _, units in found)
+    words = (
         f"{' and '.join(done.opening)} still worked when its session of {done.day} stopped "
         f"without its day-close record, and the books show {shown} units where its last save "
         f"and the journal's updates hold {done.units}: the start cannot tell what that order "
         "filled after the stop from units of your own"
     )
+    stops = [gtt for gtt in held.gtts if gtt.purpose is Purpose.STOP]
+    resting = [gtt for gtt in stops if gtt.seq not in {*done.fired, *done.fell}]
+    unstopped = [f"{units} {symbol} {exchange}" for (symbol, exchange, _), units in found if units]
+    if not resting and unstopped:
+        # Nothing of the session rests at the broker for them (the review of unit N5d,
+        # round 1): the trader is told, since the refused start places no stop.
+        held_words = " and ".join(unstopped)
+        words += f"; {held_words} held with no stop at the broker: place a stop or close them"
+    return words
 
 
 def set_aside(

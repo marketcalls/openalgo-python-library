@@ -100,7 +100,13 @@ def gtt_trader(view):
     """A strategy whose kernel holds the stop GTT `view` (an `Engine.gtts` dict), confirmed
     resting by the GTT map as 261116000001."""
     known = SimpleNamespace(
-        trigger_id="261116000001", unconfirmed="", unsettled=False, cancel_sent=False
+        seq=1,
+        trigger_id="261116000001",
+        unconfirmed="",
+        unsettled=False,
+        cancel_sent=False,
+        settling=False,
+        finding=None,
     )
     return SimpleNamespace(
         product="CNC",

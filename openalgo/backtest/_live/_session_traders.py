@@ -62,6 +62,7 @@ def build_traders(session: Session, funds_available: float) -> tuple[Trader, ...
             warn=session.warn,
             locked_entries=parts.worker.locked_entries,
             gtts=gtts,
+            alerts=parts.alerts,
         )
         call(part.engine.cap_sizing_equity, float(funds_available))
         traders.append(trader)

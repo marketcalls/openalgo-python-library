@@ -103,6 +103,26 @@ def test_the_sum_rule_counts_another_clients_sale_until_a_member_adopts_it():
     sum_rule([A_BOUGHT, B_BOUGHT, sale], MINE)
 
 
+def test_the_sum_rule_counts_a_gtt_child_as_the_members_own_once_its_ledger_gives_it():
+    # A's GTT fired while no session ran: its child ("g1", placed by the fake with no
+    # client) bought 100, which no kernel held yet; the restart's kernel then took it, and
+    # 60 were sold by hand. The child counts once: as another order's fill before A's
+    # ledger gives it, as A's own after (the review of unit N5d, round 2).
+    fired = change(
+        0, "g1", "A", "BUY", filled=100, fill=100, position=100, client="",
+        members=(member("A", 0),),
+    )  # fmt: skip
+    taken = change(
+        1, "s1", "A", "SELL", filled=0, fill=0, position=100,
+        members=(member("A", 100, ("g1", 100)),),
+    )  # fmt: skip
+    sale = change(
+        2, "h1", "manual", "SELL", filled=60, fill=60, position=40, client="o",
+        members=(member("A", 100, ("g1", 100)),),
+    )  # fmt: skip
+    sum_rule([fired, taken, sale], MINE)
+
+
 # ----- I6, one side ----------------------------------------------------------------------
 
 

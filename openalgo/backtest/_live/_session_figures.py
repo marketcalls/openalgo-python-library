@@ -53,6 +53,10 @@ FIGURES = "figures"
 #: The name journal L keeps the session's own figures under, beside the strategies'
 #: states: with its parentheses, no strategy class can have it.
 SESSION_KEY = "(session)"
+#: The key of the session's figures under which its close notes how its start ended: the
+#: start's number of the day ("start") and its `stopped_by` ("by"); every save before the
+#: close leaves it out (the lead's ruling N5d-4 (c), `_session_saved.save_session`).
+ENDED_KEY = "ended"
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,9 @@ class StrategyFigures:
     """A strategy's figures of the day (module docstring): round trips closed, gross P&L,
     modelled charges and the slippage of its MARKET fills against the backtest's, rupees,
     and how many of those fills were not compared and compared; the same of its stops'
-    fills. A save of an earlier version holds no slippage: it reads as none."""
+    fills; and `open_pnl`, the part of the gross P&L its positions still open hold, marked
+    at their last price (the lead's ruling N5d-4 (b)), rupees. A save of an earlier version
+    holds no slippage and no open P&L: they read as none."""
 
     closed_trades: int = 0
     gross_pnl: float = 0.0
@@ -71,6 +77,7 @@ class StrategyFigures:
     stop_slippage: float = 0.0
     stop_slippage_not_compared: int = 0
     stop_slippage_compared: int = 0
+    open_pnl: float = 0.0
 
     def __add__(self, other: StrategyFigures) -> StrategyFigures:
         return StrategyFigures(*(a + b for a, b in zip(_values(self), _values(other), strict=True)))
@@ -149,6 +156,9 @@ class DayFigures:
         self.earlier = tuple(earlier)
         self.earlier_entries = earlier_entries
         self.rows = DayRows({}, []) if rows is None else rows
+        #: How the latest start of the day whose close noted it ended: (its number, its
+        #: `stopped_by`), None when no close of the day noted one (`ENDED_KEY`).
+        self.ended: tuple[int, str] | None = None
 
     @classmethod
     def at_start(cls, saved: Mapping[str, Mapping[str, Any]], running: Sequence[str]) -> DayFigures:
@@ -169,7 +179,9 @@ class DayFigures:
                 entries += _entries(name, state)
         session = _read(SessionFigures, saved.get(SESSION_KEY), SESSION_KEY)
         rows = DayRows.at_start(saved, running)
-        return cls(carried, absent, session, earlier, entries, rows)
+        figures = cls(carried, absent, session, earlier, entries, rows)
+        figures.ended = _ended(saved.get(SESSION_KEY))
+        return figures
 
     @property
     def earlier_open(self) -> bool:
@@ -182,7 +194,7 @@ class DayFigures:
         round trips and the slippage carried and its own since (`slipped`, this start's),
         its account's gross P&L and charges."""
         _equity, _cash, realized, unrealized, costs, _margin = call(trader.engine.account)
-        traded = (trader.records.closed_trades, realized + unrealized, costs)
+        traded = (trader.records.closed_trades, realized + unrealized, costs, unrealized)
         return asdict(self._with_carried(trader.name, traded, slipped))
 
     def session_counts(
@@ -199,20 +211,20 @@ class DayFigures:
     def day(
         self,
         session: Any,
-        outputs: Mapping[str, tuple[Mapping[str, Any], tuple[float, float]]],
+        outputs: Mapping[str, tuple[Mapping[str, Any], tuple[float, float, float]]],
         unprotected_s: float,
         *,
         slippages: Mapping[str, Slippage],
     ) -> tuple[StrategyFigures, SessionFigures]:
         """The day's figures at the close (module docstring): `outputs` are each running
-        strategy's `finish()` tables and (gross P&L, charges) of its account, by name;
-        `unprotected_s` this start's seconds unprotected; `slippages` each running
-        strategy's slippage in this start, by name, measured before its kernel session
-        finished (`_fill_comparison.slippage_of`; a name not given had no fill). The day's
-        slippages are rounded to the paisa."""
+        strategy's `finish()` tables and (gross P&L, charges, the open positions' marked
+        P&L) of its account, by name; `unprotected_s` this start's seconds unprotected;
+        `slippages` each running strategy's slippage in this start, by name, measured
+        before its kernel session finished (`_fill_comparison.slippage_of`; a name not
+        given had no fill). The day's slippages are rounded to the paisa."""
         total = self.absent
-        for name, (output, (gross, charges)) in outputs.items():
-            traded = (len(output["trades"]["trade_id"]), gross, charges)
+        for name, (output, (gross, charges, open_pnl)) in outputs.items():
+            traded = (len(output["trades"]["trade_id"]), gross, charges, open_pnl)
             total = total + self._with_carried(name, traded, slippages.get(name, Slippage()))
         total = replace(
             total,
@@ -225,13 +237,14 @@ class DayFigures:
         return self.carried.get(name, StrategyFigures())
 
     def _with_carried(
-        self, name: str, traded: tuple[int, float, float], own: Slippage
+        self, name: str, traded: tuple[int, float, float, float], own: Slippage
     ) -> StrategyFigures:
         """Strategy `name`'s figures: `traded`, this start's (round trips closed, its
-        account's gross P&L and charges, which hold the carried ones already), with the
-        carried round trips and slippage added, and `own`, this start's slippage."""
+        account's gross P&L, charges and open positions' marked P&L, which hold the carried
+        ones already), with the carried round trips and slippage added, and `own`, this
+        start's slippage."""
         carried = self._carried(name)
-        closed, gross, charges = traded
+        closed, gross, charges, open_pnl = traded
         return StrategyFigures(
             carried.closed_trades + closed,
             gross,
@@ -242,6 +255,7 @@ class DayFigures:
             round(carried.stop_slippage + own.stop_rupees, 2),
             carried.stop_slippage_not_compared + own.stop_not_compared,
             carried.stop_slippage_compared + own.stop_compared,
+            open_pnl,
         )
 
 
@@ -264,6 +278,18 @@ def _own(session: Any, unprotected_s: float) -> SessionFigures:
     return SessionFigures(
         session.rejected, session.mismatches, unprotected_s, session.parts.sender.undelivered
     )
+
+
+def _ended(record: Any) -> tuple[int, str] | None:
+    """(the start's number, its `stopped_by`) the session's saved figures note under
+    `ENDED_KEY`, or None for none. Raises LiveError for a note that cannot be read."""
+    noted = record.get(ENDED_KEY) if isinstance(record, Mapping) else None
+    if noted is None:
+        return None
+    try:
+        return int(noted["start"]), str(noted["by"])
+    except (KeyError, TypeError, ValueError):
+        raise _unreadable(SESSION_KEY, noted) from None
 
 
 def _values(figures: Any) -> tuple[Any, ...]:
@@ -336,6 +362,7 @@ def _unreadable(name: str, record: Any) -> LiveError:
 
 
 __all__ = [
+    "ENDED_KEY",
     "FIGURES",
     "SESSION_KEY",
     "DayFigures",

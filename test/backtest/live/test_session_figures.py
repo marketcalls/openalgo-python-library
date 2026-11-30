@@ -57,10 +57,12 @@ def session_counts(rejected: int, mismatches: int, unprotected: float, undeliver
     }
 
 
-def finished(trades: int, gross: float, charges: float) -> tuple[dict, tuple[float, float]]:
+def finished(
+    trades: int, gross: float, charges: float, open_pnl: float = 0.0
+) -> tuple[dict, tuple[float, float, float]]:
     """A kernel session's `finish()` tables with `trades` closed, and its account's gross
-    P&L and charges."""
-    return {"trades": {"trade_id": list(range(trades))}}, (gross, charges)
+    P&L, charges and the marked P&L of its positions still open."""
+    return {"trades": {"trade_id": list(range(trades))}}, (gross, charges, open_pnl)
 
 
 def this_start(rejected: int = 0, mismatches: int = 0, undelivered: int = 0) -> SimpleNamespace:

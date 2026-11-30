@@ -34,6 +34,7 @@ from crash_samples import GTT_CALLS, SENDS, crashed_world, rebuilt_line
 from daily_samples import UNITS, close_of, daily_world, open_of
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES, calls, gtt_world, gtts
+from rearm_samples import named_sentence
 from restart_samples import Crash, crash_at, crashing, run_to_crash
 from session_samples import NS, StopFlag, alerts, ist
 from stops_samples import STOP_POINTS
@@ -174,6 +175,16 @@ def cancel_by_hand(world):
     world.fake.set_gtt_status(resting, "cancelled")
 
 
+def assert_only_the_settles_error(caplog):
+    """The start's one ERROR alert says the 10 units have no confirmed stop while it
+    settles the place under way (the lead's ruling 14 of 2026-11-30); nothing else is an
+    error."""
+    errors = alerts(caplog, "error")
+    assert len(errors) == 1
+    assert "10 units of SBIN NSE have no confirmed stop" in errors[0]
+    assert "being settled" in errors[0]
+
+
 @MODES
 @BOOKS
 def test_a_crash_inside_a_stop_gtt_place_that_reached_the_broker_binds_it_placing_none_again(
@@ -190,7 +201,7 @@ def test_a_crash_inside_a_stop_gtt_place_that_reached_the_broker_binds_it_placin
 
     assert [c for c in calls(world, *GTT_CALLS) if c.ts_ns >= DAY2_START] == []
     assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 497.0, "SELL")]
-    assert not alerts(caplog, "error")
+    assert_only_the_settles_error(caplog)
 
 
 @MODES
@@ -209,7 +220,7 @@ def test_a_crash_inside_a_stop_gtt_place_that_never_reached_the_broker_places_it
     later = [c for c in calls(world, *GTT_CALLS) if c.ts_ns >= DAY2_START]
     assert [(c.what, c.detail["request"]["quantity"]) for c in later] == [("placegttorder", 10)]
     assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 497.0, "SELL")]
-    assert not alerts(caplog, "error")
+    assert_only_the_settles_error(caplog)
 
 
 @MODES
@@ -292,7 +303,7 @@ def test_a_crashed_rearm_daily_leg_gets_its_day_stop_at_the_next_open_with_both_
     assert float(later[0].detail["request"]["trigger_price"]) == 497.0
     assert later[0].ts_ns >= on(DAY2, 9, 15)
     assert world.fake.gtts(world.fake.mode) == []
-    assert f"Warning: {SENTENCE}" in world.lines
+    assert f"Warning: {named_sentence('CncKept')}" in world.lines
     assert rebuilt_line("CncKept", DAY1, "14:45:01", "14:45:01", 0) in world.lines
     assert any(
         SENTENCE in text or "no stop at the broker" in text for text in alerts(caplog, "warn")
