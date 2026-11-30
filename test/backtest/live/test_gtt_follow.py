@@ -296,12 +296,9 @@ def test_a_child_not_found_at_once_is_looked_for_again_2_seconds_later(
     rig.worker.close()
 
 
-def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
-    make_fake_openalgo, tmp_path
-):
-    fake, rig, _ = world(make_fake_openalgo, tmp_path)
-    fake.clock.advance(1)
-    resting = fake.client().placeorder(
+def hand_sale(fake, price):
+    """A LIMIT sale of the leg's units by hand at `price`: its broker order ID."""
+    return fake.client().placeorder(
         strategy="manual",
         symbol="SBIN",
         action="SELL",
@@ -309,8 +306,17 @@ def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
         price_type="LIMIT",
         product="CNC",
         quantity=UNITS,
-        price=900.0,
+        price=price,
     )["orderid"]
+
+
+def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
+    make_fake_openalgo, tmp_path
+):
+    # The sale by hand has the child's very shape: a LIMIT for its units at its limit.
+    fake, rig, _ = world(make_fake_openalgo, tmp_path)
+    fake.clock.advance(1)
+    resting = hand_sale(fake, LIMIT)
     fake.trade("SBIN", "NSE", 790.0)
 
     news = rig.send(ReadGtts())
@@ -318,6 +324,21 @@ def test_two_orders_that_could_each_be_the_child_are_a_mismatch_naming_both(
     child = fake.orders()[-1].order_id
     assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.MISMATCH]
     assert set(outcomes(news)[-1].candidates) == {resting, child}
+    rig.worker.close()
+
+
+def test_of_two_orders_the_one_of_the_childs_very_shape_is_the_child(make_fake_openalgo, tmp_path):
+    # The sale by hand rests at 900.00, not at the child's limit (780.00): it is no child.
+    fake, rig, _ = world(make_fake_openalgo, tmp_path)
+    fake.clock.advance(1)
+    hand_sale(fake, 900.0)
+    fake.trade("SBIN", "NSE", 790.0)
+
+    news = rig.send(ReadGtts())
+
+    child = fake.orders()[-1].order_id
+    assert events(news) == [GttEvent.IN_FLIGHT, GttEvent.TRIGGERED]
+    assert outcomes(news)[-1].order_id == child
     rig.worker.close()
 
 

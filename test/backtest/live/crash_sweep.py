@@ -63,7 +63,9 @@ orders and GTTs) or named in its lines; and the leg is protected at the end
 (`crash_sweep_protect`: one stop at the broker for the units held, no line or alert
 calling a stop confirmed that the broker does not hold, and the time a leg held units with
 none counted in the result's unprotected windows; the session invariant "protected"
-is waived for the crashed run only, whose windows end with the process). A start refused
+is waived for the crashed run only, whose windows end with the process, and takes a leg
+whose stop GTT the session reports not confirmed as left unprotected by decision, since
+the session never counts such a GTT as covered: the lead's ruling 2 of 2026-11-30). A start refused
 is a finding too, unless the scenario's crash point makes the refusal the design's
 (`DECIDED_REFUSAL`; after a sale by hand, `AMBIGUOUS_REFUSAL`, and `FLAT_REFUSAL` when its
 words name each order of the strategy still working at the broker, which a refused start
@@ -176,6 +178,8 @@ EXIT_UNHEARD = "an exit that worked at the crash, continued on a later day"
 SETTLED = "with no day-close record is closed at the broker"
 #: How the alerts that tell a lock begin (an ERROR or RECONCILE_MISMATCH alert, `alerted`).
 LOCK_ALERTS = ("alert error: ", "alert reconcile_mismatch: ")
+#: The words of an open position whose stop GTT the session does not call confirmed.
+UNTOLD_NOTE = "not confirmed at the broker"
 #: How long each continuation runs, seconds, and the wait before a same-day restart.
 SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
 #: How far the price falls below the leg's base (points) from the crash on in a fire's
@@ -763,11 +767,26 @@ def check(
     broken += no_stop_falsely_confirmed(
         sweep, outcome, [*lines, *(alerted if said is None else said)]
     )
+    _untold_left_unprotected(sweep, outcome, held)
     try:
         sweep.world.trace.check_now(assert_session_invariants)
     except InvariantBroken as error:
         broken.append(f"session invariant: {error}")
     return broken
+
+
+def _untold_left_unprotected(sweep: Sweep, outcome: Any, held: int) -> None:
+    """A leg the account holds whose stop GTT the session reports not confirmed (a restart
+    could not tell where it stands, or the follower found it gone) is not counted covered
+    by the session, even when the broker still holds that GTT (the lead's ruling 2 of
+    2026-11-30): the session invariant 7.1 then takes the decided end, which it checks
+    names the leg with no confirmed stop and in an ERROR alert, instead of the count."""
+    name = sweep.strategy.__name__
+    rows = [p for p in outcome.open_positions if p.strategy == name]
+    if held > 0 and rows and all(UNTOLD_NOTE in (p.note or "") for p in rows):
+        sweep.world.trace.left_unprotected_by_decision(
+            name, "20-positional-live 3.1: a stop GTT no read showed resting is not covered"
+        )
 
 
 def _sale_taken_as_unanswered(sweep: Sweep) -> bool:

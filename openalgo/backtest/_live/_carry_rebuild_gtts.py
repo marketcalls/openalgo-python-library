@@ -25,12 +25,11 @@ Then each GTT's later fate (`apply`), by the kernel's state at the save and the 
   carried on the terms that cover the leg's units, which the next start settles the
   broker's GTT to, unless the start's books show it fired on the cut's units
   (`_carry_rebuild_fates.fired_on_cut`); the record names the terms the broker may hold
-  besides the journal's
-  (`GttsApplied.may_hold`, `_carry_start.MAY_HOLD_KEY`: the cut's, or those before it once
-  the journal wrote the cut's), so a fire while no session ran is judged by the leg's
-  fall by either set of units, nothing else (the review of unit N5d, round 6, finding 3;
-  the lead's ruling 3 of 2026-11-30). Resting on the
-  modification's terms: `apply_gtt_modified`, then its later fate. Its replacement's
+  besides the journal's (`GttsApplied.may_hold`, `_carry_start.MAY_HOLD_KEY`: the cut's,
+  or those before it once the journal wrote the cut's), so a fire while no session ran is
+  judged by the leg's fall by either set of units, nothing else (the review of unit N5d,
+  round 6, finding 3; the lead's ruling 3 of 2026-11-30). Resting on the modification's
+  terms: `apply_gtt_modified`, then its later fate. Its replacement's
   place under way (a modify that could not be told, cancelled and placed again: the
   journal's requested, bound to no trigger ID): nothing, carried on the terms asked, and
   the next start settles the place by the GTT book, as a same-day restart settles it

@@ -23,18 +23,16 @@ with why it was not.
 
 **The record.** The kernel's carried state with what a close's record adds
 (`_carry_rebuild_record`: the leg's reference of the broker's units from the save's last
-reconciliation read when it still holds (a strategy GTT order resting at the broker leaves
-it standing, and so does an order the save holds as not sent, an exit that waited for its
-GTT's modify or cancel: the review of unit N5d, round 4), the carried GTTs it confirms, and
-the journal's
-GTT each carried GTT is bound to, by the save's bindings and the day's GTTs by kernel id).
-A GTT that fired before the session stopped is not carried, and `write` ends its journal
-GTT. Under `REBUILT_KEY`: when the session stopped (the latest of its save and the
-journal's updates read), when it last saved, how many updates were applied and the words
-of those named. The strategy's `self.state` is the last it saved, its version id the one
-its session of that day started with. `write` writes it; `Rebuilt.opening` names each order
-that opens or adds that still worked when the session stopped, which the start judges
-against the books (`_carry_unrecorded`).
+reconciliation read when it still holds, which orders that cannot have moved the leg after
+it leave standing; the carried GTTs it confirms; the journal's GTT each carried GTT is bound
+to, by the save's bindings and the day's GTTs by kernel id; and the terms the broker may
+hold for a GTT whose cut was under way). A GTT that fired before the session stopped is
+not carried, and `write` ends its journal GTT. Under `REBUILT_KEY`: when the session
+stopped (the latest of its save and the journal's updates read), when it last saved, how
+many updates were applied and the words of those named. The strategy's `self.state` is the
+last it saved, its version id the one its session of that day started with. `write` writes
+it; `Rebuilt.opening` names each order that opens or adds that still worked when the
+session stopped, which the start judges against the books (`_carry_unrecorded`).
 
 **Refused** (`LiveError`, the words naming what and what to do): a save that cannot be read
 or names no instruments (one an earlier version wrote), one of another instrument than the
