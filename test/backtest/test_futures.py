@@ -361,18 +361,24 @@ def _refusal(underlying: str, exchange: str, start: dt.date) -> str:
 
 def test_an_mcx_underlying_without_instrument_says_to_pass_each_contract():
     # The built-in reference tables have no MCX expiry rules, so the run cannot list
-    # CRUDEOIL's monthly contracts on its own.
+    # CRUDEOIL's monthly contracts on its own. Review round 1 of unit N5f, finding 1: an
+    # MCX contract quoted for another unit than it trades in needs its multiplier (GOLD:
+    # 100), and one settled by delivery its settlement.
     message = _refusal("CRUDEOIL", "MCX", dt.date(2026, 10, 1))
-    assert message.startswith(
+    assert message == (
         "CRUDEOIL futures on MCX without instrument= is not supported in this version: "
         "the reference tables have no expiry rule for CRUDEOIL on MCX, so pass every "
-        "contract the run trades with instrument="
+        "contract the run trades with instrument=, each with its own expiry, lot size, tick "
+        'size and multiplier, for example bt.backtest(Strategy, ..., instrument={"'
+        'CRUDEOIL18NOV26FUT": Instrument(symbol="CRUDEOIL18NOV26FUT", exchange="MCX", '
+        'kind="future", underlying="CRUDEOIL", expiry=datetime.date(2026, 11, 18), '
+        "lot_size=..., tick_size=..., multiplier=...), ...}), with Instrument from "
+        "openalgo.backtest.reference, where multiplier is the rupees of a one-rupee move per "
+        "unit of quantity; a contract settled by delivery (a stock future or option, an MCX "
+        'delivery future) takes settlement="physical": the engine exits such a contract at '
+        "the square-off of its last trading day (an MCX future: of the trading day before "
+        "its tender period)"
     )
-    assert (
-        'bt.backtest(Strategy, ..., instrument={"CRUDEOIL18NOV26FUT": Instrument('
-        'symbol="CRUDEOIL18NOV26FUT", exchange="MCX", kind="future", underlying="CRUDEOIL", '
-        "expiry=datetime.date(2026, 11, 18), lot_size=..., tick_size=...), ...})"
-    ) in message
 
 
 def test_an_underlying_whose_rules_miss_the_run_dates_says_which_dates_they_cover():
@@ -560,6 +566,18 @@ def test_with_roll_none_the_position_is_settled_at_expiry_on_the_expiry_session(
     assert last["time"].date() == dt.date(2024, 9, 26)
     assert list(last["flags"]) == ["filled_at_last_close"]
     assert result.settlements["kind"].iloc[-1] == "expiry"
+
+
+def test_each_settlement_posting_is_timed_at_the_close_of_its_session():
+    # Review round 1 of unit N5f, finding 4: the postings are made in step 8, at the close
+    # of each session from 09-23 to 09-26 (15:30 IST); the expiry posting is timed with the
+    # expiry fill and the trade it closes.
+    result = _run(roll=None)
+    closes = [dt.datetime(2024, 9, day, 15, 30, tzinfo=IST) for day in (23, 24, 25, 26)]
+
+    assert list(result.settlements["time"]) == closes
+    assert result.settlements["time"].iloc[-1] == result.fills["time"].iloc[-1]
+    assert result.settlements["time"].iloc[-1] == result.trades["exit_time"].iloc[-1]
 
 
 def test_with_roll_none_the_series_is_adjusted_by_the_last_trading_days_closes():

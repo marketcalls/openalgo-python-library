@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import re
 import warnings
 
 import pandas as pd
@@ -37,14 +38,23 @@ import openalgo.backtest as bt
 from openalgo.backtest import _futures, reference
 from openalgo.backtest.calendar import Calendar, default_calendar
 from openalgo.backtest.errors import ConfigError, ReferenceDataError
-from openalgo.backtest.reference import ReferenceDataWarning, default_tables
+from openalgo.backtest.reference import Instrument, ReferenceDataWarning, default_tables
 from openalgo.backtest.reference._rows import RefRow
 from openalgo.backtest.reference._store import BACKTEST, LIVE, RowStore, run_advice, run_wording
 
-#: The advice a backtest run gives, written out.
+#: The advice a backtest run gives, written out: the keywords of the Instrument (the lead's
+#: ruling N5f-2), with the multiplier an MCX contract needs and the strike and option type
+#: every option needs, and the settlement of a contract settled by delivery (review round 1
+#: of unit N5f, finding 1).
 RUN_ADVICE = (
-    "Pass the instrument to the run with instrument=Instrument(...) (Instrument from "
-    "openalgo.backtest.reference) with the figure you have confirmed."
+    "Pass the instrument to the run with instrument=Instrument(symbol=..., exchange=..., "
+    "kind=..., underlying=..., expiry=..., lot_size=..., tick_size=..., multiplier=...) "
+    "(Instrument from openalgo.backtest.reference), where multiplier is the rupees of a "
+    "one-rupee move per unit of quantity; an option also takes strike=... and "
+    "option_type=..., and a contract settled by delivery (a stock future or option, an MCX "
+    'delivery future) takes settlement="physical": the engine exits such a contract at the '
+    "square-off of its last trading day (an MCX future: of the trading day before its tender "
+    "period)."
 )
 #: The advice a live run gives, written out: bt.live takes no instrument= and no calendar=.
 LIVE_ADVICE = (
@@ -82,6 +92,107 @@ def test_a_backtest_run_gives_only_advice_a_run_can_follow():
         "Whether SBIN on NFO is an index, a stock or an ETF is not known on 2026-10-15: no "
         f"'underlyings' row covers it. {RUN_ADVICE}"
     )
+
+
+@pytest.mark.parametrize("symbol", ["SBIN24NOV26FUT", "SBIN24NOV26600CE"], ids=["future", "option"])
+def test_a_backtest_of_a_named_stock_derivative_names_the_keywords_and_its_settlement(symbol):
+    # The lead's ruling N5f-2: passed as advised, a stock future or option is exited at the
+    # square-off of its last trading day, not settled in cash at expiry.
+    days = pd.date_range("2026-10-01", periods=40, freq="B", tz="Asia/Kolkata")
+    bars = pd.DataFrame(
+        {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0, "volume": 1000}, index=days
+    )
+    named = type("Named", (StockOption,), {"symbol": symbol})
+
+    with pytest.raises(ReferenceDataError) as refused:
+        bt.backtest(named, data=bars, capital=100000, start="2026-10-15", end="2026-11-20")
+
+    words = str(refused.value)
+    assert words.endswith(RUN_ADVICE)
+    assert "figure" not in words
+
+
+def advised_keywords(words: str) -> list[str]:
+    """The Instrument keywords `words` advise to give, "name=..." each."""
+    return re.findall(r"(\w+)=\.\.\.", words)
+
+
+def test_a_stock_option_passed_as_the_advice_says_is_an_instrument():
+    # Review round 1 of unit N5f, finding 1: an option is refused without its strike and
+    # option type. The terms are SBIN24NOV26600CE's, with a lot of 750 and a tick of 0.05.
+    with pytest.raises(ReferenceDataError) as refused:
+        bt.backtest(StockOption, data=daily_bars(), capital=100000, start="2026-10-15")
+    terms = {
+        "symbol": StockOption.symbol,
+        "exchange": "NFO",
+        "kind": "option",
+        "underlying": "SBIN",
+        "expiry": dt.date(2026, 11, 24),
+        "lot_size": 750,
+        "tick_size": 0.05,
+        "multiplier": 1.0,
+        "strike": 600.0,
+        "option_type": "CE",
+    }
+
+    advised = advised_keywords(str(refused.value))
+    option = Instrument(**{name: terms[name] for name in advised}, settlement="physical")
+
+    assert (option.strike, option.option_type) == (600.0, "CE")
+
+
+CAPITAL = 10_000_000
+
+
+class GoldFuture(bt.Strategy):
+    """Buys one unit (1 kg) of the December 2026 GOLD future on MCX at its first close."""
+
+    symbol, exchange, interval, product = "GOLD05DEC26FUT", "MCX", "D", "NRML"
+
+    def on_bar(self, bar):
+        if self.position.is_flat:
+            self.buy(qty=1)
+
+
+def gold_bars() -> pd.DataFrame:
+    """Daily bars of the MCX sessions from 2026-10-01 to 2026-11-20 at 1,00,000 rupees per
+    10 grams, the last one closing 100 rupees higher."""
+    days = default_calendar().sessions("MCX", "2026-10-01", "2026-11-20")["date"]
+    index = pd.DatetimeIndex([pd.Timestamp(day, tz="Asia/Kolkata") for day in days])
+    bars = pd.DataFrame(
+        {"open": 100_000.0, "high": 100_100.0, "low": 100_000.0, "close": 100_000.0}, index=index
+    )
+    bars["volume"] = 1_000.0
+    bars.loc[index[-1], "close"] = 100_100.0
+    return bars
+
+
+def gold_run(**settings) -> tuple[float, list[str]]:
+    """The equity at the end of a backtest of `GoldFuture` from 2026-10-15, rupees, and
+    the ReferenceDataWarnings it issued."""
+    span = {"start": ON.isoformat(), "end": "2026-11-20", "costs": None, "slippage": 0}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = bt.backtest(GoldFuture, data=gold_bars(), capital=CAPITAL, **span, **settings)
+    found = [str(w.message) for w in caught if w.category is ReferenceDataWarning]
+    return float(result.equity["equity_rupees"].iloc[-1]), found
+
+
+def test_an_mcx_future_passed_as_the_advice_says_trades_as_the_tables_one(monkeypatch):
+    # Review round 1 of unit N5f, finding 1: GOLD trades per kg and is quoted per 10 grams
+    # (mcx_contracts.csv: lot 1, multiplier 100), so the unit bought at the 1,00,000 open
+    # gains 100 x 100 = 10,000 rupees on the last close. Built from the keywords the run's
+    # advice names, with the tables' terms, the instrument gains the same.
+    fresh = reference.ReferenceTables()
+    monkeypatch.setattr(reference, "default_tables", lambda: fresh)
+    from_tables, found = gold_run()
+    advice = next(words for words in found if "instrument=Instrument(" in words)
+    terms = fresh.instrument(GoldFuture.symbol, "MCX", ON)
+
+    advised = {name: getattr(terms, name) for name in advised_keywords(advice)}
+    as_advised, _ = gold_run(instrument=Instrument(**advised, settlement=terms.settlement))
+
+    assert as_advised == from_tables == CAPITAL + 10_000
 
 
 class NiftyFutures(bt.Strategy):

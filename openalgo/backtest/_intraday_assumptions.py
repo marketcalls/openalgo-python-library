@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+from ._calendar_types import REGULAR_SESSION
 from ._layout import NANOS_PER_SECOND
 from ._messages import counted
 from ._series import IST
@@ -86,17 +87,28 @@ def _statement(name: str, values: list[SessionTime]) -> str | None:
 
 
 def intraday_times(
-    calendar: Any, exchange: str, start: dt.date, end: dt.date, given: dict[str, str | None]
+    calendar: Any,
+    exchange: str,
+    start: dt.date,
+    end: dt.date,
+    given: dict[str, str | None],
+    *,
+    regular_only: bool = False,
 ) -> dict[str, str | None]:
     """`entry_from`, `entry_until` and `square_off` of an MIS run from `start` to `end`
     (IST dates) as the module docstring states them; `given` holds the times given to
-    the run ("HH:MM" or None). A time with no session in the range is None."""
+    the run ("HH:MM" or None). With `regular_only` they are stated over the regular
+    sessions of the range alone (a special session's hours, so its default times, are its
+    own). A time with no such session in the range is None."""
     stated = {name: given[name] for name in TIMES if given[name] is not None}
     wanted = [name for name in TIMES if name not in stated]
     if not wanted:
         return stated
     collected: dict[str, list[SessionTime]] = {name: [] for name in wanted}
-    for day in calendar.sessions(exchange, start, end)["date"]:
+    sessions = calendar.sessions(exchange, start, end)
+    if regular_only:
+        sessions = sessions[sessions["kind"] == REGULAR_SESSION]
+    for day in sessions["date"]:
         found = _session_times(calendar, exchange, day)
         for name in wanted:
             if name in found:

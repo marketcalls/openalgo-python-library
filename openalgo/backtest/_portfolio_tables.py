@@ -24,8 +24,10 @@ from .result import Result
 #: How each combined table is put in time order: the columns of its sort key, the kernel's
 #: UTC nanoseconds and the step of the slice's sequence where a table has them. Rows of
 #: one key keep their call order (a stable sort of the strategies' tables in call order).
+#: Fills go by the time each happened first: a fill at its bar's close is timed at that
+#: close, after the slice's open (`_fill_times`).
 TIME_ORDER: Mapping[str, tuple[str, ...]] = {
-    "fills": ("slice_ts", "step"),
+    "fills": ("time", "slice_ts", "step"),
     "orders": ("time",),
     "trades": ("exit_ts",),
     "events": ("slice_ts", "step"),

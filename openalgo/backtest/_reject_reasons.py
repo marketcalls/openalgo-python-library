@@ -94,8 +94,8 @@ REASONS = MappingProxyType(
             "bt.size.caps(leverage=1) for a position of at most 1x the equity",
         ),
         "market_closed": (
-            "an intraday order decided at the session's last close could only fill in the "
-            "next session",
+            "an order decided at the session's last close, on intraday bars, could only "
+            "fill in the next session",
             "stop placing orders on the session's last bar (check self.now)",
         ),
         DELAY_PAST_CLOSE: (
