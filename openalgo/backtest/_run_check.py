@@ -3,7 +3,8 @@ checked before any data is loaded. No client is called and no bars are read here
 
 `check_run` resolves the settings (`_settings.resolve`), the benchmark asked for
 (`_benchmark.benchmark_request`; its closes are loaded after the strategy's bars), the
-run's own calendar, the futures series (`_futures`) and the instruments
+run's own calendar (and refuses an intraday time outside its regular sessions,
+`_session_time_check`), the futures series (`_futures`) and the instruments
 (`_instruments.resolve_instruments`), checks that the margin table prices every
 instrument (`_margin_check`), and learns what the indicators of each parameter set to be
 run need before `start` (`_warm_up_probe`: `init` on the engine's reference bars). The
@@ -24,6 +25,7 @@ from ._futures import resolve_futures
 from ._instruments import resolve_instruments
 from ._manifest import strategy_source_hash
 from ._margin_check import check_margin
+from ._session_time_check import check_session_times
 from ._settings import RunPlan, resolve
 from ._warm_up import SeriesNeed
 from ._warm_up_measure import WarmUp
@@ -90,6 +92,7 @@ def check_run(
     benchmark = benchmark_request(args["benchmark"], plan.exchange)
     own_calendar = _calendar(args["calendar"], plan)
     calendar = own_calendar or calendar_module.default_calendar()
+    check_session_times(plan, calendar)
     futures = resolve_futures(strategy, plan, args, calendar)
     plan = plan if futures is None else dataclasses.replace(plan, symbols=futures.symbols)
     instruments, lines, version = _instruments(plan, args, calendar, futures)
