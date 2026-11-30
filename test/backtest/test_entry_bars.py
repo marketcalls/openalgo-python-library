@@ -185,6 +185,7 @@ NO_WINDOW = 'Use a shorter interval or trade product="{product}".'
 NO_SHORTER = (
     'Give entry_from and entry_until a window that holds a bar close or trade product="{product}".'
 )
+ONLY_OVERNIGHT = 'Trade product="{product}".'
 
 
 def no_entry(
@@ -420,6 +421,33 @@ def test_a_daily_mis_run_over_five_years_states_its_window_in_a_bounded_form():
     line = no_entry("D", FIVE_YEAR_WINDOW, "15:30 IST on 2021-11-01", NO_WINDOW, product="CNC")
     assert told(caught, EntryWindowWarning) == [line]
     assert len(FIVE_YEAR_WINDOW) < WINDOW_CHARACTERS
+
+
+#: The NSE sessions from 2024-10-28 to 2024-11-05: six regular ones and the Muhurat session
+#: of 2024-11-01, 18:00 to 19:00 IST, whose MIS entries run until 18:30.
+MUHURAT_WEEK = list(default_calendar().sessions("NSE", "2024-10-28", "2024-11-05")["date"])
+
+
+def test_a_shorter_interval_that_would_enter_only_in_a_special_session_is_not_advised():
+    # Review round 1 of unit N5f, finding 2: one-minute bars close from entry_from 15:20 up
+    # to before entry_until only in the Muhurat session, so they leave no entry in any
+    # regular session, and the overnight product is the one way out.
+    days = pd.DatetimeIndex([pd.Timestamp(day, tz="Asia/Kolkata") for day in MUHURAT_WEEK])
+    bars = pd.DataFrame(
+        {"open": 800.0, "high": 801.0, "low": 799.0, "close": 800.0, "volume": 1000.0}, index=days
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        bt.backtest(
+            DailyBuy, data=bars, capital=100_000, costs=None, slippage=0, entry_from="15:20"
+        )
+
+    window = (
+        "15:20 to 15:00 (entry_from to entry_until) in regular sessions and its own times in "
+        "1 special session"
+    )
+    line = no_entry("D", window, "15:30 IST on 2024-10-28", ONLY_OVERNIGHT, product="CNC")
+    assert told(caught, EntryWindowWarning) == [line]
 
 
 class SixHourly(BuyWhenFlat):

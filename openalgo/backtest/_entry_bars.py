@@ -34,11 +34,12 @@ not at a bar close, so the line is kept only by a run whose strategy registered 
 
 The line advises only the ways out that work for the run's interval and times (the lead's
 ruling N5f-3): a shorter interval when one-minute bars, the shortest of OpenAlgo's history,
-would leave a bar to enter on and hold from (`SHORTEST`); another entry window when some
-bar of the interval closes before the square-off in a session (a daily bar or a 6h NFO bar
-never does); and the overnight product always. It states the window in a bounded form,
-whatever the run's length: over the regular sessions, a time that changes on a dated row
-by its periods, and the special sessions counted, not listed (`_stated`).
+would leave a bar to enter on and hold from (`SHORTEST`) in a regular session, when the run
+has any (review round 1 of unit N5f, finding 2); another entry window when some bar of the
+interval closes before the square-off in a session (a daily bar or a 6h NFO bar never
+does); and the overnight product always. It states the window in a bounded form, whatever
+the run's length: over the regular sessions, a time that changes on a dated row by its
+periods, and the special sessions counted, not listed (`_stated`).
 
 The check reads the whole run's grid at once, after the first session alone, which settles
 almost every run that can enter; so a run that cannot (any daily MIS run) pays for one
@@ -91,8 +92,8 @@ WINDOW_TIMES = ("entry_from", "entry_until")
 class _Grid:
     """The strategy bars of the sessions from `first_day` on, in time order: each bar's
     close and the entry window of its session (UTC nanoseconds: `entry_from`,
-    `entry_until`, `square_off`), whether the bar ends its session, and its session's
-    number among them (0 for `first_day`)."""
+    `entry_until`, `square_off`), whether the bar ends its session, its session's number
+    among them (0 for `first_day`) and whether that session is a regular one."""
 
     first_day: dt.date
     closes: np.ndarray
@@ -101,11 +102,12 @@ class _Grid:
     square_off: np.ndarray
     ends_session: np.ndarray
     session: np.ndarray
+    regular: np.ndarray
 
     def first_session(self) -> _Grid:
         """The bars of the first session alone."""
         first = self.session == 0
-        columns = ("closes", "entry_from", "entry_until", "square_off", "ends_session")
+        columns = ("closes", "entry_from", "entry_until", "square_off", "ends_session", "regular")
         kept = {name: getattr(self, name)[first] for name in (*columns, "session")}
         return dataclasses.replace(self, **kept)
 
@@ -187,8 +189,9 @@ def _grid_of(calendar: Any, plan: RunPlan, first: dt.date, last: dt.date) -> _Gr
     of_bar = np.searchsorted(day_numbers, bar_days)
     ends = closes == sessions["close"].to_numpy(np.int64)[of_bar]
     entry_from, entry_until, square_off = (column[of_bar] for column in times)
+    regular = (sessions["kind"] == REGULAR_SESSION).to_numpy()[of_bar]
     first_day = sessions["date"].iloc[0]
-    return _Grid(first_day, closes, entry_from, entry_until, square_off, ends, of_bar)
+    return _Grid(first_day, closes, entry_from, entry_until, square_off, ends, of_bar, regular)
 
 
 def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
@@ -216,16 +219,23 @@ def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
 def _shorter_holds(calendar: Any, plan: RunPlan) -> bool:
     """Whether a shorter interval is a way out of the run of `plan`: its interval is longer
     than `SHORTEST`, and on `SHORTEST` bars some entry would be placed and held past its
-    fill, with the run's times and delay."""
+    fill, with the run's times and delay, in a regular session when the run has any (one
+    that would trade only in a Muhurat or a weekend session is no way out)."""
     kind, seconds = parse_interval(plan.interval)
     if kind == "intraday" and seconds <= parse_interval(SHORTEST)[1]:
         return False
     shorter = dataclasses.replace(plan, interval=SHORTEST)
-    for last in (plan.start, plan.end):  # the first session settles almost every run
-        grid = _grid_of(calendar, shorter, plan.start, last)
-        if grid is not None and grid.fills(plan.delay_entries)[1].any():
-            return True
-    return False
+    # The first session settles almost every run.
+    opening = _grid_of(calendar, shorter, plan.start, plan.start)
+    if opening is not None and (opening.fills(plan.delay_entries)[1] & opening.regular).any():
+        return True
+    whole = _grid_of(calendar, shorter, plan.start, plan.end)
+    if whole is None:
+        return False
+    held = whole.fills(plan.delay_entries)[1]
+    if whole.regular.any():
+        held &= whole.regular
+    return bool(held.any())
 
 
 def _choices(ways: list[str]) -> str:
