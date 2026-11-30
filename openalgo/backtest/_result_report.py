@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 
 from ._calendar_convert import interval_nanos
+from ._fill_times import exit_times
 from ._result_costs import open_charges, trade_charges
 from ._result_excursion import excursion_columns, trade_multipliers
 from ._result_r import r_values
@@ -54,11 +55,12 @@ def _times(values: Any) -> pd.Series:
 def strategy_bars_held(raw: pd.DataFrame, strategy_closes: list[np.ndarray]) -> pd.Series:
     """For each of the kernel's trades, the bars of the strategy's interval that closed
     while it was open: those of its instrument whose close is after its `entry_ts` and
-    at or before its `exit_ts` (UTC nanoseconds), so a 5-minute strategy on 1-minute
-    base bars that holds from 09:40 to 15:00 holds 64 bars, and a trade opened and
-    closed inside one bar holds 0. The kernel times a fill at the open of the slice it
-    filled in, so the bar a fill at a slice's close ends (an expiry settlement) is not
-    counted. A run has one strategy interval for every instrument, a futures contract
+    at or before its `exit_ts` (UTC nanoseconds, its fills' times, `_fill_times`), so a
+    5-minute strategy on 1-minute base bars that holds from 09:40 to 15:00 holds 64 bars,
+    and a trade opened and closed inside one bar holds 0. A trade closed at a bar's close
+    (an exit at the session's last close, an expiry settlement) holds the bar that close
+    ends: a daily trade bought at the open and closed at the close holds 1. A run has one
+    strategy interval for every instrument, a futures contract
     included. `strategy_closes` holds the UTC nanosecond closes of each instrument's
     strategy bars, sorted, by the kernel's instrument index."""
     instruments = raw["instrument"].to_numpy()
@@ -84,6 +86,7 @@ def closed_trades(
     raw = pd.DataFrame(output["trades"])
     if not len(raw):
         return pd.DataFrame()
+    raw["exit_ts"] = exit_times(output)
     excursions = excursion_columns(raw, multipliers)
     frame = pd.DataFrame(
         {

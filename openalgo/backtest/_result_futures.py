@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from ._calendar_convert import from_day
+from ._fill_times import slice_close_times
 from ._series import IST
 
 SETTLEMENT_COLUMNS = (
@@ -30,14 +31,14 @@ def _ist(values: Any) -> Any:
 
 
 def settlements_frame(output: dict[str, Any], symbols: list[str]) -> pd.DataFrame:
-    """One row per posting: `time` (IST open of the slice it was posted in), IST
-    `date`, `symbol`, product, units held after the session close, the settlement
-    price, `last_close_used` (the data gave no settlement price), the cash flow
-    `amount_rupees` and `kind` ("daily" or "expiry")."""
+    """One row per posting: `time` (IST close of the slice it was posted in, the
+    session's close: `_fill_times`), IST `date`, `symbol`, product, units held after the
+    session close, the settlement price, `last_close_used` (the data gave no settlement
+    price), the cash flow `amount_rupees` and `kind` ("daily" or "expiry")."""
     frame = pd.DataFrame(output["futures"]["settlements"], columns=list(SETTLEMENT_COLUMNS))
     frame.insert(0, "symbol", [symbols[i] for i in frame["instrument"]])
     frame.insert(0, "date", [from_day(day) for day in frame["day"]])
-    frame.insert(0, "time", _ist(frame["slice_ts"]))
+    frame.insert(0, "time", _ist(slice_close_times(output, frame["slice_ts"])))
     return frame.drop(columns=["day"])
 
 

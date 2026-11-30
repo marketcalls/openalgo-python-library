@@ -66,7 +66,8 @@ def trade_list(trades: pd.DataFrame | None) -> pd.DataFrame:
         direction     "long" or "short"
         product       CNC, MIS or NRML (NaN when the table names none)
         entry_time    IST time of the fill that opened the trade
-        exit_time     IST time of the fill that closed it
+        exit_time     IST time of the fill that closed it (a fill at a bar's close, such
+                      as an exit at the session's last close, at that close)
         quantity      units bought (long) or sold (short) to build the position, adds
                       included; never lots
         entry_price   quantity-weighted average price of the opening fills, rupees

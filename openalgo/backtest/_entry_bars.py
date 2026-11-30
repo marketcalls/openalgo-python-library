@@ -32,6 +32,15 @@ interval, the window and why. A timer (`self.at`, `self.every`) decides at its o
 not at a bar close, so the line is kept only by a run whose strategy registered none
 (`entry_bar_warnings`, once `init` has run). Only an MIS run has an entry window.
 
+The line advises only the ways out that work for the run's interval and times (the lead's
+ruling N5f-3): a shorter interval when one-minute bars, the shortest of OpenAlgo's history,
+would leave a bar to enter on and hold from (`SHORTEST`) in a regular session, when the run
+has any (review round 1 of unit N5f, finding 2); another entry window when some bar of the
+interval closes before the square-off in a session (a daily bar or a 6h NFO bar never
+does); and the overnight product always. It states the window in a bounded form, whatever
+the run's length: over the regular sessions, a time that changes on a dated row by its
+periods, and the special sessions counted, not listed (`_stated`).
+
 The check reads the whole run's grid at once, after the first session alone, which settles
 almost every run that can enter; so a run that cannot (any daily MIS run) pays for one
 grid of the run, not one per session.
@@ -49,6 +58,7 @@ import numpy as np
 import pandas as pd
 
 from ._calendar_convert import to_day, to_seconds
+from ._calendar_types import REGULAR_SESSION
 from ._intraday_assumptions import TIMES, intraday_times
 from ._layout import NANOS_PER_SECOND, parse_interval
 from ._market import PACKAGE_DIR
@@ -71,14 +81,19 @@ DAILY = "D"
 CLOSES_NAMED = 8
 #: A longer session is named by this many first closes, "...", its last and its count.
 FIRST_CLOSES = 3
+#: The interval a shorter one is judged on: one minute, the shortest bar of OpenAlgo's
+#: history.
+SHORTEST = "1m"
+#: The times a `NO_ENTRY` line states; a `NO_HOLD` line states the square-off too.
+WINDOW_TIMES = ("entry_from", "entry_until")
 
 
 @dataclass(frozen=True)
 class _Grid:
     """The strategy bars of the sessions from `first_day` on, in time order: each bar's
     close and the entry window of its session (UTC nanoseconds: `entry_from`,
-    `entry_until`, `square_off`), whether the bar ends its session, and its session's
-    number among them (0 for `first_day`)."""
+    `entry_until`, `square_off`), whether the bar ends its session, its session's number
+    among them (0 for `first_day`) and whether that session is a regular one."""
 
     first_day: dt.date
     closes: np.ndarray
@@ -87,11 +102,12 @@ class _Grid:
     square_off: np.ndarray
     ends_session: np.ndarray
     session: np.ndarray
+    regular: np.ndarray
 
     def first_session(self) -> _Grid:
         """The bars of the first session alone."""
         first = self.session == 0
-        columns = ("closes", "entry_from", "entry_until", "square_off", "ends_session")
+        columns = ("closes", "entry_from", "entry_until", "square_off", "ends_session", "regular")
         kept = {name: getattr(self, name)[first] for name in (*columns, "session")}
         return dataclasses.replace(self, **kept)
 
@@ -173,12 +189,13 @@ def _grid_of(calendar: Any, plan: RunPlan, first: dt.date, last: dt.date) -> _Gr
     of_bar = np.searchsorted(day_numbers, bar_days)
     ends = closes == sessions["close"].to_numpy(np.int64)[of_bar]
     entry_from, entry_until, square_off = (column[of_bar] for column in times)
+    regular = (sessions["kind"] == REGULAR_SESSION).to_numpy()[of_bar]
     first_day = sessions["date"].iloc[0]
-    return _Grid(first_day, closes, entry_from, entry_until, square_off, ends, of_bar)
+    return _Grid(first_day, closes, entry_from, entry_until, square_off, ends, of_bar, regular)
 
 
 def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
-    """(`NO_ENTRY` or `NO_HOLD`, the bars of the first session) for an MIS run of `plan`
+    """(`NO_ENTRY` or `NO_HOLD`, the bars of the whole run) for an MIS run of `plan`
     that leaves no bar to enter on and hold from in any session, else None. The first
     session alone settles almost every run that can (module docstring)."""
     if plan.product != MIS:
@@ -194,9 +211,61 @@ def _judged(calendar: Any, plan: RunPlan) -> tuple[str, _Grid] | None:
     if held.any():
         return None
     if placed.any():
-        return NO_HOLD, whole.first_session()
+        return NO_HOLD, whole
     # Bars close inside the window but the delay refuses every fill (module docstring).
-    return None if whole.can_enter().any() else (NO_ENTRY, whole.first_session())
+    return None if whole.can_enter().any() else (NO_ENTRY, whole)
+
+
+def _shorter_holds(calendar: Any, plan: RunPlan) -> bool:
+    """Whether a shorter interval is a way out of the run of `plan`: its interval is longer
+    than `SHORTEST`, and on `SHORTEST` bars some entry would be placed and held past its
+    fill, with the run's times and delay, in a regular session when the run has any (one
+    that would trade only in a Muhurat or a weekend session is no way out)."""
+    kind, seconds = parse_interval(plan.interval)
+    if kind == "intraday" and seconds <= parse_interval(SHORTEST)[1]:
+        return False
+    shorter = dataclasses.replace(plan, interval=SHORTEST)
+    # The first session settles almost every run.
+    opening = _grid_of(calendar, shorter, plan.start, plan.start)
+    if opening is not None and (opening.fills(plan.delay_entries)[1] & opening.regular).any():
+        return True
+    whole = _grid_of(calendar, shorter, plan.start, plan.end)
+    if whole is None:
+        return False
+    held = whole.fills(plan.delay_entries)[1]
+    if whole.regular.any():
+        held &= whole.regular
+    return bool(held.any())
+
+
+def _choices(ways: list[str]) -> str:
+    """The ways out as the line's last sentence: "Use a shorter interval, give ..., or
+    trade product="CNC".", "Use a shorter interval or trade ...", or one alone."""
+    *others, last = ways
+    # Three or more take a comma before the "or", as the lines always have.
+    joined = ", ".join(others) + "," if len(others) > 1 else ", ".join(others)
+    text = f"{joined} or {last}" if others else last
+    return f"{text[0].upper()}{text[1:]}."
+
+
+def _stated(plan: RunPlan, calendar: Any, names: tuple[str, ...]) -> tuple[dict[str, Any], str]:
+    """(the run's intraday times as the line states them, what it adds after the window)
+    in a bounded form for a run of any length (module docstring): over the regular sessions,
+    with " in regular sessions and its own times in N special sessions", when the run has
+    regular and special sessions and one of the times `names` the line states is not given
+    (a given time is the same clock time in every session); over every session, with
+    nothing added, otherwise."""
+    given = {name: getattr(plan, name) for name in TIMES}
+    sessions = calendar.sessions(plan.exchange, plan.start, plan.end)
+    specials = int((sessions["kind"] != REGULAR_SESSION).sum())
+    followed = any(given[name] is None for name in names)
+    if not followed or specials in (0, len(sessions)):
+        return intraday_times(calendar, plan.exchange, plan.start, plan.end, given), ""
+    stated = intraday_times(calendar, plan.exchange, plan.start, plan.end, given, regular_only=True)
+    return (
+        stated,
+        f" in regular sessions and its own times in {counted(specials, 'special session')}",
+    )
 
 
 def _closes_named(grid: _Grid) -> str:
@@ -223,38 +292,40 @@ def no_entry_bar(plan: RunPlan, calendar: Any) -> str | None:
     judged = _judged(calendar, plan)
     if judged is None:
         return None
-    kind, opening = judged
-    given = {name: getattr(plan, name) for name in TIMES}
-    stated = intraday_times(calendar, plan.exchange, plan.start, plan.end, given)
-    window = f"{stated['entry_from']} to {stated['entry_until']} (entry_from to entry_until)"
-    closes = _closes_named(opening)
-    overnight = NRML if plan.exchange in DERIVATIVE_EXCHANGES else CNC
+    kind, whole = judged
+    stated, specials = _stated(plan, calendar, WINDOW_TIMES if kind == NO_ENTRY else TIMES)
+    window = (
+        f"{stated['entry_from']} to {stated['entry_until']} (entry_from to entry_until){specials}"
+    )
+    closes = _closes_named(whole.first_session())
+    overnight = f'trade product="{NRML if plan.exchange in DERIVATIVE_EXCHANGES else CNC}"'
+    shorter = ["use a shorter interval"] if _shorter_holds(calendar, plan) else []
     if kind == NO_ENTRY:
+        # Another window works only around a bar that closes before the square-off.
+        window_way = "give entry_from and entry_until a window that holds a bar close"
+        other_window = [window_way] if (whole.closes < whole.square_off).any() else []
         return (
             f"{NO_ENTRY}: no {plan.interval} bar closes inside the MIS entry window, {window}, "
             "in any session of the run. The strategy decides at the close of each of its bars "
             f"({closes}), and an MIS entry is placed only when it is decided from entry_from "
-            "up to before entry_until. Use a shorter interval, give entry_from and entry_until "
-            f'a window that holds a bar close, or trade product="{overnight}".'
+            f"up to before entry_until. {_choices([*shorter, *other_window, overnight])}"
         )
     if plan.delay_entries:
-        return _delayed_no_hold(plan, window, stated["square_off"], closes, overnight)
+        ways = ["give square_off a later time", "lower delay_entries", *shorter, overnight]
+        return _delayed_no_hold(plan, window, stated["square_off"], closes, _choices(ways))
+    ways = ["give square_off a time after a bar close inside the window", *shorter, overnight]
     return (
         f"{NO_HOLD}: every {plan.interval} bar close inside the MIS entry window, {window}, is "
         f"at or after square_off {stated['square_off']}, in every session of the run. The "
         f"strategy decides at the close of each of its bars ({closes}), and an entry decided "
         "at a bar close fills at that instant, so each MIS entry is squared off as it fills: "
-        "every trade is a round trip of no length that pays its charges. Give square_off a "
-        "time after a bar close inside the window, use a shorter interval, or trade "
-        f'product="{overnight}".'
+        f"every trade is a round trip of no length that pays its charges. {_choices(ways)}"
     )
 
 
-def _delayed_no_hold(
-    plan: RunPlan, window: str, square_off: str, closes: str, overnight: str
-) -> str:
+def _delayed_no_hold(plan: RunPlan, window: str, square_off: str, closes: str, ways: str) -> str:
     """The `NO_HOLD` line of a run whose entries are held for `delay_entries` bars (module
-    docstring); `window`, `closes` and `overnight` as `no_entry_bar` words them."""
+    docstring); `window` and `closes` as `no_entry_bar` words them, `ways` its advice."""
     waits = counted(plan.delay_entries, "more bar has", "more bars have")
     return (
         f"{NO_HOLD}: with delay_entries={plan.delay_entries}, every MIS entry decided at a "
@@ -262,8 +333,7 @@ def _delayed_no_hold(
         f"square_off {square_off} or is not placed, in every session of the run. The strategy "
         f"decides at the close of each of its bars ({closes}), and delay_entries holds each "
         f"entry until {waits} closed, so each MIS entry is squared off as it fills: every "
-        "trade is a round trip of no length that pays its charges. Give square_off a later "
-        f'time, lower delay_entries, use a shorter interval, or trade product="{overnight}".'
+        f"trade is a round trip of no length that pays its charges. {ways}"
     )
 
 

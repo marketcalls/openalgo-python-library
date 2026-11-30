@@ -23,7 +23,10 @@ low, close, volume, oi (float64, NaN for unknown open interest).
 
 Modules, one responsibility each:
 
-    loader             load_bars: the choice of provider and the server-source path
+    loader             load_bars: the entry point and its argument checks
+    _source_choice     which provider a load reads from: own data, a server or a plugin
+    _source_rows       the stamped rows a load's source gives, and the server-source path
+    _cache_walk        a server source's rows through the local cache of raw rows
     _finish            the steps every load ends with, LoadMetadata and BarsResult
     providers          the DataProvider protocol, the registry, entry-point plugins
     openalgo_provider  OpenAlgoProvider: source "api", "db" and the "auto" probe

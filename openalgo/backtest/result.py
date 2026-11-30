@@ -2,10 +2,11 @@
 
 The tables are pandas DataFrames built from the kernel's result columns. Every time is a
 tz-aware IST datetime (the `time` column of each table, and `entry_time`, `exit_time`,
-`decided_at`, `good_until`) and every date an IST date (`date` columns); the kernel's
-UTC nanoseconds are kept only in the `*_ts` columns beside them. Instruments are named
-by symbol. Prices and money are rupees, quantities units. Every
-table has the same columns whether or not it has rows (`_result_tables`).
+`decided_at`, `good_until`) and every date an IST date (`date` columns); their UTC
+nanoseconds are kept only in the `*_ts` columns beside them. Instruments are named
+by symbol. Prices and money are rupees, quantities units. Fills, trades and settlements
+are timed when they happened (`_fill_times`). Every table has the same columns whether or
+not it has rows (`_result_tables`).
 
 Built: `fills`, `orders`, `trades`, `equity`, `returns`, `positions` (the position
 history), `events`, `risk_events`, `stale_marks`, `final_positions`, `gross_pnl`,
@@ -37,6 +38,7 @@ from . import (
     _result_report,
     _skips,
 )
+from ._fill_times import exit_times, fill_times
 from ._messages import SEVERAL_STRATEGIES, not_supported
 from ._native import native
 from ._rerun import PortfolioMember
@@ -116,8 +118,11 @@ class Result(AnalysisMethods, ExportMethods):
         slippage (the open, a level, a last close) times units and multiplier, positive
         when worse, 0 for a resting limit, NaN for a fill a broker priced (none
         modelled). It is already in the fill price, so in the P&L: shown, not deducted
-        again."""
-        return self._table("fills", "slice_ts")
+        again. `time` is when it happened: its slice's IST open (`slice_ts`), or the
+        slice's close for a fill at the close (`fill_at` "close", `_fill_times`)."""
+        frame = self._table("fills", None)
+        frame.insert(0, "time", ist_times(fill_times(self._output)))
+        return frame
 
     @property
     def orders(self) -> pd.DataFrame:
@@ -155,8 +160,10 @@ class Result(AnalysisMethods, ExportMethods):
         already in the gross P&L. `flags`, last, names every flag the trade's fills carry
         (`fills`): "filled_at_last_close" for an exit at a last close, and in a live session
         "price_unverified" for a fill whose price the broker did not report (the contract
-        note holds it) and "missed_day" for one made on a day no session ran."""
+        note holds it) and "missed_day" for one made on a day no session ran.
+        `entry_time` and `exit_time` are its opening and closing fills' times (`fills`)."""
         frame = self._table("trades", None)
+        frame["exit_ts"] = exit_times(self._output)
         frame.insert(1, "entry_time", ist_times(frame["entry_ts"]))
         frame.insert(2, "exit_time", ist_times(frame["exit_ts"]))
         frame["initial_risk_rupees"] = frame["initial_risk_rupees"].astype(float)

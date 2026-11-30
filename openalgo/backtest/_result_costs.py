@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ._fill_times import fill_times
 from ._messages import counted
 from ._series import IST
 from .costs import COMPONENTS, CONTRACT_NOTE_RULE
@@ -69,7 +70,7 @@ def cost_frame(output: dict[str, Any], symbols: list[str], schedules: list[str])
     frame = pd.DataFrame(columns=list(COST_COLUMNS))
     if len(rows):
         fills = pd.DataFrame(output["fills"]).iloc[rows["fill"].to_numpy()].reset_index(drop=True)
-        times = pd.to_datetime(fills["slice_ts"].to_numpy(dtype=np.int64), utc=True)
+        times = pd.to_datetime(fill_times(output)[rows["fill"].to_numpy()], utc=True)
         frame = pd.DataFrame(
             {
                 "time": times.tz_convert(IST),

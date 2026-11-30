@@ -13,7 +13,15 @@ bars (a 15-minute strategy decides at 09:30, 09:45, ...), and the daily bars of
 from typing import Any
 
 import pandas as pd
-from accounting_runs import CAPITAL, at, daily_bars, round_trip, session_bars
+import pytest
+from accounting_runs import (
+    CAPITAL,
+    NIFTY_FUTURE,
+    at,
+    daily_bars,
+    round_trip,
+    session_bars,
+)
 
 import openalgo.backtest as bt
 from openalgo.backtest._reject_reasons import PRODUCT_RULE_CASES, REASONS, RUN_RULE_CODES
@@ -285,6 +293,50 @@ def test_a_gtt_on_mis_is_told_to_use_cnc_or_nrml():
     assert rejection_warnings(result) == [
         "1 of 1 order was rejected with reject_code 'product_rule' (result.orders), decided "
         "at 2026-11-04 09:30 IST: MIS cannot hold a GTT order; place a GTT on CNC or NRML"
+    ]
+
+
+class SellsAtTheLastClose(bt.Strategy):
+    """Buys one lot of the NIFTY future at its first 15-minute bar close, 09:30, and sells
+    it at the close of its last bar, 15:30 to 15:40, the close of the NFO session of
+    2026-11-04."""
+
+    symbol, exchange, interval = NIFTY_FUTURE.symbol, "NFO", "15m"
+
+    def on_bar(self, bar):
+        if bar.time == at(9, 15):
+            self.buy(qty=75)
+        elif bar.time == at(15, 30):
+            self.sell(qty=75)
+
+
+@pytest.mark.parametrize(
+    ("product", "settings"),
+    [("NRML", {}), ("MIS", {"square_off": "15:40"})],
+    ids=["NRML", "MIS held to the close"],
+)
+def test_an_order_decided_at_the_sessions_last_close_is_told_so_for_every_product(
+    product, settings
+):
+    # The lead's ruling N5f-4: the refusal is worded by what it is, an order decided at
+    # the session's last close on intraday bars, not as an MIS ("intraday") order.
+    result = bt.backtest(
+        SellsAtTheLastClose,
+        data=session_bars(minutes=385),
+        instrument=NIFTY_FUTURE,
+        capital=CAPITAL,
+        base="1m",
+        product=product,
+        costs=None,
+        slippage=0,
+        **settings,
+    )
+
+    assert rejection_warnings(result) == [
+        "1 of 2 orders was rejected with reject_code 'market_closed' (result.orders), decided "
+        "at 2026-11-04 15:40 IST: an order decided at the session's last close, on intraday "
+        "bars, could only fill in the next session; stop placing orders on the session's "
+        "last bar (check self.now)"
     ]
 
 
