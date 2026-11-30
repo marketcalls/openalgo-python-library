@@ -39,9 +39,11 @@ that waited for it (`fire_points`: a partial exit's cut, the review of unit N5d,
 finding 3), is continued too with the price fallen `FALL_WHILE_DOWN` points from the
 crash on, through the leg's stop, so a stop GTT the call left at the broker fires and its
 child fills while no session runs (`continue_fired_same_day`, `continue_fired_next_day`;
-the review of unit N5d, round 4, finding 1), and the same day with the price gapped through
+the review of unit N5d, round 4, finding 1); the next day too with the price gapped through
 the stop's trigger and its child's limit (`GAP_WHILE_DOWN`), so the GTT fires and its child
-rests unfilled, which the trader cancels before selling the leg by hand
+rests unfilled until the close ends it (`continue_gapped_next_day`; the review of unit N5d,
+round 6, finding 2): the next day's start must protect the leg again; and the same day with
+that gap, the child cancelled by the trader before selling the leg by hand
 (`continue_cancelled_child_sold`; the review of unit N5d, round 5, finding 1): no exit may
 follow the cancelled child for units the account no longer holds.
 
@@ -610,6 +612,14 @@ def continue_fired_next_day(sweep: Sweep) -> Any:
     return continue_next_day(sweep)
 
 
+def continue_gapped_next_day(sweep: Sweep) -> Any:
+    """`continue_next_day` with the price gapped `GAP_WHILE_DOWN` points from the crash on
+    until the day's end: a stop GTT at the broker fires and its LIMIT child rests unfilled
+    until the close ends it, so the next day's start finds the GTT fired with no fill."""
+    fall_while_down(sweep, GAP_WHILE_DOWN[sweep.leg.name])
+    return continue_next_day(sweep)
+
+
 def continue_cancelled_child_sold(sweep: Sweep) -> Any:
     """`continue_same_day` with the price gapped `GAP_WHILE_DOWN` points from the crash on,
     so a stop GTT at the broker fires and its child rests unfilled; the trader cancels
@@ -997,6 +1007,7 @@ __all__ = [
     "continue_cancelled_child_sold",
     "continue_fired_next_day",
     "continue_fired_same_day",
+    "continue_gapped_next_day",
     "continue_next_day",
     "continue_next_day_sold_by_hand",
     "continue_same_day",

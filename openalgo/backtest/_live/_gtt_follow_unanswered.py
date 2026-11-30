@@ -25,10 +25,11 @@ place the journal shows under way (`settle_unanswered`):
   one triggered had it fired, so there its absence says the place never landed, and the
   settle decides as before), with no row on its instrument that cannot be read: the order
   book's orders of its child's shape
-  placed since its record are looked for (`_gtt_child.child_candidates`), and exactly one is
-  posted for the start's judgement (`PlaceFired`), which takes it as the child only when the
-  leg moved by exactly the GTT's units on its side (`_restart_unanswered`); an order of the
-  user's of that shape is no child of it otherwise.
+  placed since its record are looked for (`_gtt_child.child_candidates`), and exactly one, or
+  the one of several of the child's very shape (`_gtt_child.exact_child`), is posted for the
+  start's judgement (`PlaceFired`), which takes it as the child only when the leg moved by
+  exactly the GTT's units on its side, or when it works unfilled with that very shape
+  (`_restart_unanswered`); an order of the user's of that shape is no child of it otherwise.
 - **Anything else** (a resting row of its shape, several rows, one that cannot be read, an
   order book not read, or no single order of the child's shape): nothing here; the settle
   decides as before.
@@ -45,7 +46,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ._gtt_book import GttRow, Seen
-from ._gtt_child import child_candidates
+from ._gtt_child import child_candidates, exact_child
 from ._gtt_followed import Followed
 from ._gtt_reads import BookRead, GttReader
 from ._gtt_types import PlaceFired
@@ -166,16 +167,17 @@ class UnansweredPlaces:
         if rows is None:
             return
         found = child_candidates(gtt, rows, since_ns=gtt.recorded_ns, taken=self.taken)
-        if found.child is None:
+        child = found.child or exact_child(gtt, rows, found)
+        if child is None:
             return
         logger.info(
             "GTT %d of %s: its place was under way at the crash, the GTT book shows none of "
             "its shape and order %s has its child's shape: posted for the start's judgement",
             gtt.seq,
             gtt.strategy,
-            found.child,
+            child,
         )
-        self._post(PlaceFired(gtt.seq, found.child))
+        self._post(PlaceFired(gtt.seq, child))
 
     def _bound_trigger(self, trigger_id: str) -> bool:
         return self._journal.gtt_by_trigger(trigger_id) is not None

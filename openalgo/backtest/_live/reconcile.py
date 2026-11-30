@@ -14,8 +14,10 @@ own units beyond the strategy's are reported once (a SESSION alert) and never a 
 leg in flight too, `gtts`). A read compares a leg only when it was out of
 flight from before the read began (a fill restarts that) and still is; a leg in flight
 past `RECONCILE_IN_FLIGHT_MAX_S` is compared anyway (late): a difference is alerted, with
-no automatic action and no sighting. A fill of the leg's own orders the read's trade book
-gives the kernel restarts flight too, as its position book, read first, may predate it.
+no automatic action and no sighting. Every read, in flight or not, cancels a fired stop
+GTT's child that would sell more than the account holds (`_reconcile_children`). A fill of
+the leg's own orders the read's trade book gives the kernel restarts flight too, as its
+position book, read first, may predate it.
 
 **A comparison** (5.2), in order: (1) the trade book's trades of the session's own orders
 go to their orders' fill ledgers as news (a fill the stream and the polls missed is applied
@@ -58,6 +60,7 @@ from ._group_rules import GroupFigure
 from ._groups import GroupKey
 from ._gtt_flight import GttFlight
 from ._reconcile_act import Corrections
+from ._reconcile_children import ChildCheck
 from ._reconcile_ended import EndQueries
 from ._reconcile_findings import FILL_DURING_READ, Findings, Reconciliation
 from ._reconcile_groups import GroupComparison, GroupRead
@@ -101,6 +104,7 @@ class Reconciler(EndQueries, GroupComparison, ReadSchedule):
     def __init__(self, session: Any) -> None:
         self._session = session
         self.guard = ExitGuard(session)
+        self._children = ChildCheck(session)
         #: The legs a GTT holds in flight until the GTT follower resolves it (`_gtt_flight`).
         self.gtts = GttFlight()
         self._own_reported: set[str] = set()
@@ -237,6 +241,7 @@ class Reconciler(EndQueries, GroupComparison, ReadSchedule):
                 call(trader.engine.cap_sizing_equity, available)
             if session.groups.shared(trader) or trader.finished:
                 continue
+            self._children.books(trader, message)
             if self._only is not None and trader.name not in self._only:
                 continue
             since = self._flight.get(trader.name)

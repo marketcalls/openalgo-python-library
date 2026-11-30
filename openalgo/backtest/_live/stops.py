@@ -55,7 +55,7 @@ from ._stops_bare import BareLegs
 from ._stops_cancels import CancelRetries
 from ._stops_cover import Windows
 from ._stops_deadline import UNPROTECTED, UNPROTECTED_EXIT_AFTER_S, Deadlines
-from ._stops_gtt import gtt_cover, stop_gtt
+from ._stops_gtt import gtt_confirmed_cover, stop_gtt
 from ._stops_held import HeldWords
 from ._stops_held_day import DayHolds
 from ._stops_kernel import cancelling, push_price
@@ -285,9 +285,10 @@ class StopsSupervisor:
         the broker confirmed (the venue map's, whatever modify or cancel of it waits), so
         more than the position until a sale by hand is fitted; none once a cancel of it
         was sent (the broker may have cancelled it already). A leg whose stop is a GTT has its
-        confirmed stop GTTs' (`_stops_gtt`)."""
+        stop GTTs' that a read showed resting or whose call the broker answered, never one a
+        restart could not tell or one last found gone (`_stops_gtt.gtt_confirmed_cover`)."""
         if stop_gtt(trader):
-            return gtt_cover(trader)
+            return gtt_confirmed_cover(trader)
         leg = self.leg(trader)
         kernel_order = leg.stop
         watched = leg.orders.get(kernel_order) if kernel_order is not None else None

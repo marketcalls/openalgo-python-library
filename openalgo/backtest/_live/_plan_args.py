@@ -49,6 +49,7 @@ from typing import Any
 from .._messages import not_supported
 from .._products import MIS
 from .._strategy_args import (
+    DAILY_LIMITS,
     MANDATORY,
     account_trade_cap,
     by_name,
@@ -82,6 +83,20 @@ BARS_FROM_TICKS = "websocket"
 BARS_FROM_CANDLES = "candles"
 #: The call a dict by strategy name is checked against, as its messages name it.
 SESSION = "this session"
+#: The `bt.backtest` settings a session takes as one value for every strategy (`settings`).
+SESSION_SETTINGS = ("costs", "risk_basis", "round_levels", "strict_config")
+#: Each strategy's risk settings in a session (`risk`, in the order they are checked):
+#: `_strategy_args.RISK_SETTINGS` and the overnight stops of 20-positional-live 6.
+SESSION_RISK = (
+    "after_risk_exit",
+    "entry_from",
+    "entry_until",
+    "square_off",
+    "max_positions",
+    "drawdown_halt",
+    "cooldown",
+    "positional_stops",
+)
 #: Names a caller might use to choose or confirm the mode in code, which `bt.live` never
 #: takes: the analyzer switch inside OpenAlgo is the only control (D21).
 MODE_ARGUMENTS = frozenset(
@@ -293,48 +308,45 @@ def live_arguments(
     `account_max_trades_per_day`, `account_daily_profit_target`, `max_orders_per_second`,
     `alerts_to`, `account`, `live_dir` or `on_stop`; NotImplementedError for
     `bars="candles"` and for two strategies with the same name."""
+    given = {
+        name: value for name, value in locals().items() if name not in ("strategy", "not_live")
+    }
     _refuse_not_live(not_live)
     strategies = strategy_classes(strategy, "bt.live")
     names = _names(strategies)
     session_options(capital, account_max_daily_loss, alerts_to, account, live_dir, on_stop)
-    daily = {
-        "max_trades_per_day": max_trades_per_day,
-        "daily_profit_target": daily_profit_target,
-        "max_order_value": max_order_value,
-    }
-    session = {
-        "costs": costs,
-        "risk_basis": risk_basis,
-        "round_levels": round_levels,
-        "strict_config": strict_config,
-    }
-    risk = {
-        "after_risk_exit": after_risk_exit,
-        "entry_from": entry_from,
-        "entry_until": entry_until,
-        "square_off": square_off,
-        "max_positions": max_positions,
-        "drawdown_halt": drawdown_halt,
-        "cooldown": cooldown,
-        "positional_stops": mis_left_out(positional_stops, strategies),
-    }
+    return _checked(strategies, names, given)
+
+
+def _checked(
+    strategies: tuple[type[Strategy], ...], names: tuple[str, ...], given: Mapping[str, Any]
+) -> LiveArguments:
+    """The `LiveArguments` of a call's keyword arguments `given` (by name, every one of
+    `live_arguments`' but the strategy and those it does not take), for the strategy
+    classes `strategies` named `names`: each per-strategy value resolved by name, each
+    session value checked (module docstring). Raises as `live_arguments` does."""
+    risk = {name: given[name] for name in SESSION_RISK}
+    risk["positional_stops"] = mis_left_out(given["positional_stops"], strategies)
+    capital = given["capital"]
     return LiveArguments(
         strategies=strategies,
         names=names,
         capital=by_name(capital, names, "capital", owner=SESSION, required=MANDATORY),
-        max_daily_loss=by_name(max_daily_loss, names, "max_daily_loss", owner=SESSION),
-        params=params_by_name(params, names, owner=SESSION),
-        settings=_given(session),
+        max_daily_loss=by_name(given["max_daily_loss"], names, "max_daily_loss", owner=SESSION),
+        params=params_by_name(given["params"], names, owner=SESSION),
+        settings=_given({name: given[name] for name in SESSION_SETTINGS}),
         risk=by_strategy(_given(risk), names, owner=SESSION),
-        account_max_daily_loss=positive_amount(account_max_daily_loss),
-        alerts_to=alerts_to,
-        account=account,
-        live_dir=live_dir,
-        on_stop=on_stop,
-        daily_limits=by_strategy(daily, names, owner=SESSION),
-        account_max_trades_per_day=account_trade_cap(account_max_trades_per_day),
-        account_daily_profit_target=account_target(account_daily_profit_target),
-        max_orders_per_second=orders_per_second(max_orders_per_second),
+        account_max_daily_loss=positive_amount(given["account_max_daily_loss"]),
+        alerts_to=given["alerts_to"],
+        account=given["account"],
+        live_dir=given["live_dir"],
+        on_stop=given["on_stop"],
+        daily_limits=by_strategy(
+            {name: given[name] for name in DAILY_LIMITS}, names, owner=SESSION
+        ),
+        account_max_trades_per_day=account_trade_cap(given["account_max_trades_per_day"]),
+        account_daily_profit_target=account_target(given["account_daily_profit_target"]),
+        max_orders_per_second=orders_per_second(given["max_orders_per_second"]),
         capital_by_name=isinstance(capital, Mapping),
     )
 

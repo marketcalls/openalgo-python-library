@@ -85,9 +85,11 @@ class FollowerIntake:
         read of its leg showed exactly the session's units (`held_at_start`). A same-day
         restart gives the references of the day's saves the same way
         (`_restart_references`), each with the session's own units on the leg then
-        (`CarriedReference.own`). A stop GTT of `day` whose place the journal shows under
-        way (bound to no trigger ID) is judged by the first read of the GTT book too, which
-        is then read at once (`_gtt_follow_unanswered`)."""
+        (`CarriedReference.own`). A carried reference that names other terms the broker may
+        hold for its GTT (`CarriedReference.also`: a cut under way when a session stopped
+        without its close's record) has its GTT followed by both. A stop GTT of `day` whose
+        place the journal shows under way (bound to no trigger ID) is judged by the first
+        read of the GTT book too, which is then read at once (`_gtt_follow_unanswered`)."""
         gtts = [gtt for gtt in self._journal.open_gtts() if not self._resolved(gtt, day)]
         for gtt in gtts:
             if gtt.trigger_id is not None:
@@ -97,6 +99,8 @@ class FollowerIntake:
             leg, read_ns = reference.leg, reference.read_ns
             self._references.take(leg, reference.units, reference.own, read_ns)
             followed = self._followed.get(reference.seq)
+            if followed is not None and reference.also is not None:
+                followed.also = reference.also
             if followed is not None and reference.confirmed:
                 self._references.pin(reference.seq, leg)
                 followed.active_ns = max(followed.active_ns or 0, read_ns)

@@ -164,13 +164,9 @@ def test_an_unresolved_stop_gtt_locks_entries_with_an_error_alert_and_exits_noth
     assert ("CncHold", "gtt_unresolved") in {(lock.strategy, lock.reason) for lock in outcome.locks}
 
 
-def test_two_orders_that_could_each_be_a_fired_gtts_child_lock_entries_and_exit_nothing(
-    make_fake_openalgo, monkeypatch, tmp_path, caplog
-):
-    world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, history=False)
-    world.trace.waive("books agree", "the child fills unbound: the mismatch is the decided end")
-    other = world.fake.client()
-    hand_sale = {
+def hand_sale(price):
+    """A LIMIT sale of 10 SBIN by hand at `price` (no strategy of the session)."""
+    return {
         "strategy": "manual",
         "symbol": "SBIN",
         "action": "SELL",
@@ -178,17 +174,48 @@ def test_two_orders_that_could_each_be_a_fired_gtts_child_lock_entries_and_exit_
         "price_type": "LIMIT",
         "product": "CNC",
         "quantity": 10,
-        "price": 510.0,
+        "price": price,
     }
-    world.script.at(ist(14, 43, 31), lambda: other.placeorder(**hand_sale))
+
+
+def test_two_orders_that_could_each_be_a_fired_gtts_child_lock_entries_and_exit_nothing(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog
+):
+    # The sale by hand has the child's very shape (a LIMIT for 10 at its limit, 492.00),
+    # so the two cannot be told apart (the lead's ruling 5 of 2026-11-30).
+    world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, history=False)
+    world.trace.waive("books agree", "the child fills unbound: the mismatch is the decided end")
+    other = world.fake.client()
+    world.script.at(ist(14, 43, 31), lambda: other.placeorder(**hand_sale(492.0)))
     at_price(world, ist(14, 43, 32), 496.0)
 
     run(world, CncHold)
 
     (alert,) = [a for a in alerts(caplog, "error") if "could each be its child" in a]
     assert "Its entries are locked and nothing is exited" in alert
+    assert "cancel by hand any of them still working" in alert
     session_sells = [o for o in world.orders() if o.action == "SELL" and o.price_type == "MARKET"]
     assert session_sells == []
+
+
+def test_an_order_of_another_price_is_no_child_and_the_fired_gtts_child_is_followed(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog
+):
+    # The sale by hand rests at 510.00: only the GTT's child is a LIMIT at its limit
+    # (492.00), so it is the child (the lead's rulings 4 and 5 of 2026-11-30).
+    world = gtt_world(make_fake_openalgo, monkeypatch, tmp_path, history=False)
+    other = world.fake.client()
+    world.script.at(ist(14, 43, 31), lambda: other.placeorder(**hand_sale(510.0)))
+    at_price(world, ist(14, 43, 32), 496.0)
+
+    outcome = run(world, CncHold)
+
+    assert not [a for a in alerts(caplog, "error") if "could each be its child" in a]
+    (child,) = [o for o in world.orders() if o.strategy == "CncHold" and o.price_type == "LIMIT"]
+    assert (child.quantity, child.price, child.status, child.filled) == (10, 492.0, "complete", 10)
+    assert [(round(f.units), f.order_id) for f in outcome.fills if f.action == "SELL"] == [
+        (10, child.order_id)
+    ]
 
 
 class ShortFuture(bt.Strategy):

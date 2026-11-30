@@ -13,7 +13,15 @@ child (`fired_places`) only when the leg moved on the GTT's side by exactly the 
 order filled by the start's books (`_restart_fired.child_fills`; at most the GTT's units,
 and some: a child cancelled or still working with nothing filled explains no fall, the
 review of unit N5d, round 5, finding 1; the GTT's units when the books do not show the
-order at all), the broker's units as the books show them (for CNC
+order at all), or when it works unfilled with the very shape of the child (a LIMIT for the
+GTT's units at its limit price: the GTT fired on a gap through its limit, the review of
+unit N5d, round 6, lows 4 and 5; the lead's rulings 4 and 5 of 2026-11-30), which the
+session then follows as the child it is: its fill the exit or, unfilled after a base bar,
+the kernel's exit of what it left through the exit guard (`_session_fills`), and while the
+account holds fewer units than it would sell (a sale by hand meanwhile, which stays a
+mismatch that locks entries) it is cancelled as a safe correction
+(`_reconcile_children`). Otherwise the move must be the child's: the broker's units as
+the books show them (for CNC
 with the user's own units beside the strategy's, which make the move other than the
 child's) against the journal position, for a strategy alone on its instrument: the order is
 then the session's own, the move resumes the
@@ -33,12 +41,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from ._gtt_child import LIMIT
 from ._gtt_follow_unanswered import under_way
 from ._gtt_types import PlaceFired
 from ._reconcile_rules import LegBooks
 from ._restart_fired import child_fills
 from ._session_restore_gtts import journal_rows
 from .inbox import Envelope
+
+#: Half a paisa: two prices closer than it are the same price.
+_PAISA = 0.005
 
 
 @dataclass(frozen=True)
@@ -85,7 +97,19 @@ def fired_places(
         move = units if row.terms.side == "BUY" else -units
         if units and broker_units - journal_units == move:
             found.append(FiredPlace(row.seq, order_id, move))
+        elif not units and _child_working(books, order_id, row):
+            found.append(FiredPlace(row.seq, order_id, 0))
     return tuple(found)
+
+
+def _child_working(books: LegBooks, order_id: str, gtt: Any) -> bool:
+    """Whether order `order_id` works unfilled in the start's order book of its leg
+    (`books`) with the very shape of the child of the journal's GTT `gtt`: a LIMIT for the
+    GTT's units at the GTT's limit price (module docstring)."""
+    row = books.row(order_id)
+    if row is None or not row.working or row.price_type.upper() != LIMIT:
+        return False
+    return row.quantity == gtt.terms.quantity and abs(row.price - gtt.terms.limit_price) < _PAISA
 
 
 __all__ = ["FiredPlace", "fired_places"]

@@ -217,7 +217,9 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
         judged = fired_verdict(units, broker, judged, found.fired, stop_gtt=each.stop_gtt)
     verdict, kind = judged
     awaits = verdict is RestartKind.RESUME and unseen_entry(units, broker, found.entries)
-    places = found.places if verdict is RestartKind.RESUME else ()
+    # A working child that moved nothing is followed whatever the verdict: the kernel then
+    # cancels it while the leg holds fewer units than it would sell (`_restart_unanswered`).
+    places = found.places if verdict is RestartKind.RESUME else _unmoved(found.places)
     start = LegStart(
         found.saved, units, broker, leg, verdict, kind, awaits_read=awaits, fired_places=places
     )
@@ -234,6 +236,11 @@ def _judge_leg(found: _Found, own: frozenset[str]) -> tuple[list[LegStart], str 
             f"{found.working_stop}. {UNEXPLAINED_FLAT_ADVICE}"
         )
     return [start], None
+
+
+def _unmoved(places: tuple[FiredPlace, ...]) -> tuple[FiredPlace, ...]:
+    """The fired places whose child moved nothing: a child working unfilled."""
+    return tuple(place for place in places if place.move == 0)
 
 
 def _judge_shared(

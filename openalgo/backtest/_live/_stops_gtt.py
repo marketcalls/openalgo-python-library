@@ -26,8 +26,11 @@ its stop is named in an alert or a line are read from the kernel's GTTs of the p
   GTT confirmed that the start's own read had found gone). The unprotected windows count
   the units of either as uncovered, with its reason (`gtt_untold`; the review of unit N5d,
   round 4: a next day whose start could not tell its place under way was summed as 2 s
-  unprotected in a session with no stop at the broker), while the supervisor's cover,
-  which keeps a second stop from being placed beside it, still counts them.
+  unprotected in a session with no stop at the broker), and so does the supervisor's count
+  of the units its stops cover (`StopsSupervisor.covered`, `gtt_confirmed_cover`), which
+  counts only a stop GTT a read showed resting or whose call the broker answered (the lead's
+  ruling 2 of 2026-11-30); the cover of the leg's state (`gtt_cover`), which keeps a second
+  stop from being placed beside it, still counts them.
 - **Guarded**: the leg was given a stop GTT, resting, ended or fired.
 - **Waiting**: a stop GTT's place or modify waits for its answer; **cancelling**: a stop
   GTT's cancel does.
@@ -91,6 +94,13 @@ def gtt_guarded(trader: Any) -> bool:
 def gtt_cover(trader: Any) -> int:
     """The units the leg's confirmed stop GTTs cover at the broker (module docstring)."""
     return sum(round(gtt["quantity_units"]) for gtt in resting_gtts(trader))
+
+
+def gtt_confirmed_cover(trader: Any) -> int:
+    """The units the leg's stop GTTs cover that a read showed resting or whose call the
+    broker answered: `gtt_cover` less the units no line calls confirmed (`gtt_untold`;
+    module docstring)."""
+    return gtt_cover(trader) - gtt_untold(trader)[0]
 
 
 def resting_gtts(trader: Any) -> list[dict[str, Any]]:
@@ -284,6 +294,7 @@ __all__ = [
     "STOP_GTT_GONE",
     "STOP_GTT_UNTOLD",
     "gtt_cancelling",
+    "gtt_confirmed_cover",
     "gtt_cover",
     "gtt_gone",
     "gtt_guarded",

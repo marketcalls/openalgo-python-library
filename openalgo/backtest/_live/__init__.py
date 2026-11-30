@@ -84,8 +84,9 @@ stop is `_restart_stops`. What a session of an earlier day that stopped without 
 holds is judged by `_carry_unrecorded` against the books `_carry_books` reads (whether a
 stop GTT of it may have fired: `_carry_fired`), and rebuilt from its last save and the
 journal's updates as that day's record by `_carry_rebuild` (its GTTs:
-`_carry_rebuild_gtts`; what a close's record adds: `_carry_rebuild_record`; its words:
-`_carry_rebuild_words`; unit N5c). A
+`_carry_rebuild_gtts`, and what became of each once it rested: `_carry_rebuild_fates`;
+what a close's record adds: `_carry_rebuild_record`; its words: `_carry_rebuild_words`;
+unit N5c). A
 CNC or NRML leg under `positional_stops="rearm_daily"` (20-positional-live 6; unit N5b)
 is `_session_rearm`'s (its warnings at every start and close), a future the exchange
 settles on the session's day `_session_expiry`'s, and a daily or longer strategy's bars

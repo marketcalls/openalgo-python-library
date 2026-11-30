@@ -15,9 +15,9 @@ modes and on both GTT book shapes.
 - **During a session.** The GTT fires and its child rests unfilled; within the base bar
   the trader sells the leg by hand, then cancels the child. The exit the kernel makes of
   what the child left waits for a read of the books, which shows the sale, so it is never
-  sent. The same child cancelled with no sale: the exit goes after the read, as the
-  kernel's own cancel after a base bar sends it at once
-  (`test_session_positional_follow`).
+  sent. The same child cancelled with no sale: the exit goes after the read (its
+  `exit_awaits_read` event before the exit's place), as after the kernel's own cancel of
+  the child after a base bar (`test_session_child_unfilled_guard`).
 
 Expected values come from the scenarios and the fake's books, never from the session's code.
 """
@@ -42,7 +42,7 @@ from crash_sweep import (
 from fake_openalgo.fixtures import *  # noqa: F403
 from positional_samples import BOOKS, MODES, STOP_AT, CncHold, gtt_world, sells
 from session_samples import alerts, ist
-from stops_samples import at_price
+from stops_samples import at_price, events
 
 from openalgo.backtest._live._types import LOGGER_NAME
 
@@ -241,3 +241,11 @@ def test_a_child_cancelled_outside_the_session_with_the_leg_held_is_exited_after
     assert units_held(world.fake._venue, CNC) == 0
     sold = [f for f in outcome.fills if f.action == "SELL"]
     assert [(round(f.units), f.flags) for f in sold] == [(10, ("gtt_child_unfilled",))]
+    # The exit waited for a read asked for when the child's cancel was heard.
+    (awaited,) = events(outcome, "exit_awaits_read")
+    (exit_place,) = [
+        event
+        for event in events(outcome, "request")
+        if event.get("type") == "PlaceRequest" and event.get("purpose") == "risk_exit"
+    ]
+    assert awaited["ts_ns"] <= exit_place["ts_ns"]

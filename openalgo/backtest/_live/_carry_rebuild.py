@@ -61,7 +61,7 @@ from ..calendar import Calendar
 from ..errors import ConfigError, LiveError
 from ._carry_books import BookReads
 from ._carry_fired import fired_after_save
-from ._carry_rebuild_gtts import GttContext, apply, unsent
+from ._carry_rebuild_gtts import GttContext, apply, cut_units, unsent
 from ._carry_rebuild_record import add_record_parts, quiet_orders
 from ._carry_rebuild_words import NamedWords
 from ._carry_start import BINDINGS_KEY
@@ -175,21 +175,17 @@ def rebuild(
     pairs = _restore(engine, saved, days, unsent(views, rows), name)
     tick = float(instruments[INSTRUMENT]["tick_size"])
     orders = _orders(engine, saved, pairs, journal, day, tick)
-    fell, flags = fired_after_save(spec, journal, days, rows, books, calendar)
+    cuts = cut_units(views, rows)
+    fell, flags = fired_after_save(spec, journal, days, rows, books, calendar, cuts)
     context = GttContext(journal, tick, orders.handled, fell, flags, found.saved_ns)
     gtts = apply(engine, views, rows, context)
-    if gtts.unaccounted:
-        raise LiveError(
-            f"{name}: its session of {day} stopped without its day-close record, and what "
-            f"the journal holds after its last save cannot be accounted for: "
-            f"{'; '.join(gtts.unaccounted)}"
-        )
+    _refuse_unaccounted(name, day, gtts.unaccounted)
     working = set(call(engine.working_orders))
     opening = (*_opening(saved, pairs, working), *gtts.opening)
-    quiet = quiet_orders(engine, saved, pairs)
+    quiet = quiet_orders(engine, saved, pairs, journal)
     call(engine.stop_session)
     carried = dict(call(engine.carried_state))
-    add_record_parts(carried, rows, found.state, journal, day, working - quiet)
+    add_record_parts(carried, rows, found.state, journal, day, working - quiet, gtts.may_hold)
     kept = journal.user_state(name)
     versions = [v for v in journal.versions(day=day) if v.strategy == name]
     rebuilt = Rebuilt(
@@ -208,6 +204,16 @@ def rebuild(
     )
     carried[REBUILT_KEY] = _account(rebuilt)
     return rebuilt
+
+
+def _refuse_unaccounted(name: str, day: dt.date, unaccounted: Sequence[str]) -> None:
+    """Raise LiveError for what strategy `name`'s rebuild of `day` left `unaccounted`."""
+    if unaccounted:
+        raise LiveError(
+            f"{name}: its session of {day} stopped without its day-close record, and what "
+            f"the journal holds after its last save cannot be accounted for: "
+            f"{'; '.join(unaccounted)}"
+        )
 
 
 def _account(rebuilt: Rebuilt) -> dict[str, Any]:

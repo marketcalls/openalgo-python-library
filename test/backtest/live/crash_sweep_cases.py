@@ -10,20 +10,22 @@ next trading day; and each of them with the leg sold by hand while no session ru
 on a fresh world, and checks the invariants. A crash point at a GTT's place or modify, or
 after a GTT modify reached the broker up to the place of the exit that waited for it
 (`crash_sweep.fire_points`), is continued too with the price fallen through the stop while
-no session runs, the same day and the next, in a case without the sale by hand; in a case
+no session runs, the same day and the next, and the next day with the price gapped below
+the stop's child limit, in a case without the sale by hand; in a case
 with it, the same day with the price gapped through the stop's child limit, the child
-cancelled and the leg sold by hand (`crash_sweep.continue_cancelled_child_sold`). The
-partial exit's cut that reached the broker and then fired, continued the next day, is
-named for the lead (`CUT_FIRED`). Every broken one is named with its crash point, and the
-case fails listing them all (`run_case`).
+cancelled and the leg sold by hand (`crash_sweep.continue_cancelled_child_sold`). Every
+broken one is named with its crash point, and the case fails listing them all
+(`run_case`).
 
 The full sweep (every scenario on both legs, in sandbox and broker modes, on both GTT book
 shapes, with all four continuations) takes well over the suite's few minutes, so it runs
 only with the environment variable `OPENALGO_CRASH_SWEEP=full`; by default a representative
 subset runs (`DEFAULT`): the CNC leg's entry, its fired stop GTT, its GTT entry and its
-partial exit, and the NRML leg's target exit, continued without a sale by hand, and the
-NRML leg's trailed stop continued with one, each in one of the modes and book shapes in
-turn, with every crash point of each.
+partial exit, and the NRML leg's target exit, continued without a sale by hand, each in one
+of the modes and book shapes in turn, and the CNC leg's entry continued with one in the
+sandbox on a book of active GTTs only (the shape whose sale by hand after a cancelled child
+the review of unit N5d, round 5, found broken: the lead's ruling 7 of 2026-11-30), with
+every crash point of each.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from crash_sweep import (
     continue_cancelled_child_sold,
     continue_fired_next_day,
     continue_fired_same_day,
+    continue_gapped_next_day,
     continue_next_day,
     continue_next_day_sold_by_hand,
     continue_same_day,
@@ -61,38 +64,19 @@ PLAIN = (continue_same_day, continue_next_day)
 SOLD = (continue_sold_by_hand, continue_next_day_sold_by_hand)
 #: The continuations of a crash point a fire's continuations follow
 #: (`crash_sweep.fire_points`) with the price fallen through the stop while no session
-#: runs, besides the plain ones; and with a sale by hand, the cancelled child's.
-FIRED = (continue_fired_same_day, continue_fired_next_day)
+#: runs, and the next day after a gap below the child's limit, besides the plain ones; and
+#: with a sale by hand, the cancelled child's.
+FIRED = (continue_fired_same_day, continue_fired_next_day, continue_gapped_next_day)
 CANCELLED = (continue_cancelled_child_sold,)
-#: The fire's continuations the sweep names for the lead instead of passing (the review of
-#: unit N5d, rounds 4 and 5, finding 3, put to the lead for a ruling), as (scenario, leg,
-#: crash point by its place in the recorded order, continuation): the CNC leg's partial
-#: exit, its cut of the stop GTT to 5 units reached the broker (crash point 6, after
-#: modifygttorder), and the process ended there or after it before the exit's place (7
-#: write set_gtt_terms, 8 write set_gtt_state, 10 write put_rms_state, 11 write
-#: record_intent, 12 before placeorder; at 9 the save holds the cut confirmed), then the
-#: price fell through the stop while no session ran, so the GTT fired on the cut's terms
-#: and its child sold 5 units. The same day's restart follows the child on the cut's terms
-#: (`_venue_gtts.fired_on_modify`) and ends flat. The next day the rebuilt record carries
-#: the GTT on its terms from before the cut, which cover the 10 units the exit never sold
-#: (`_carry_rebuild_gtts`, the review of round 3), so the fall by the cut's 5 units cannot
-#: be told: the engine holds 10 against the broker's 5 with entries locked and ERROR
-#: alerts, and the 5 units have no stop at the broker (at 8, both end flat under a
-#: mismatch lock). A fix carries the cut's confirmed terms in the rebuilt record as terms
-#: the broker may hold, by which the follower judges the fall. Each such case must still
-#: break: a named case that passes fails the sweep, so the name goes with the fix.
-CUT_FIRED = frozenset(
-    ("partial", "Cnc", point, continue_fired_next_day.__name__) for point in (6, 7, 8, 10, 11, 12)
-)
-#: The default subset (module docstring): (scenario, leg, whether the leg is sold by hand) of
-#: each case run by default; the shapes go round `SHAPES` in this order.
+#: The default subset (module docstring): (scenario, leg, whether the leg is sold by hand,
+#: (analyzer, history rows)) of each case run by default.
 DEFAULT = (
-    ("entry", "Cnc", False),
-    ("fired", "Cnc", False),
-    ("gtt_entry", "Cnc", False),
-    ("target", "Nrml", False),
-    ("trail", "Nrml", True),
-    ("partial", "Cnc", False),
+    ("entry", "Cnc", False, SHAPES[0]),
+    ("fired", "Cnc", False, SHAPES[1]),
+    ("gtt_entry", "Cnc", False, SHAPES[2]),
+    ("target", "Nrml", False, SHAPES[3]),
+    ("entry", "Cnc", True, SHAPES[1]),
+    ("partial", "Cnc", False, SHAPES[1]),
 )
 #: How many test files share the cases (module docstring).
 PARTS = 2
@@ -115,9 +99,8 @@ def cases(part: int) -> list[Case]:
                     (scenario.name, leg.name, a, h, s) for a, h in SHAPES for s in (False, True)
                 ]
                 continue
-            for index, (name, leg_name, sold) in enumerate(DEFAULT):
+            for name, leg_name, sold, (analyzer, history) in DEFAULT:
                 if (name, leg_name) == (scenario.name, leg.name):
-                    analyzer, history = SHAPES[index % len(SHAPES)]
                     every.append((name, leg_name, analyzer, history, sold))
     return every[part::PARTS]
 
@@ -162,10 +145,6 @@ def run_case(make_fake_openalgo: Any, tmp_path: Any, caplog: Any, case: Case) ->
                 outcome = continuation(sweep)
                 found = check(sweep, outcome, alerted(caplog), alerted(caplog, since))
             where = f"crash point {target} ({event}), {continuation.__name__}"
-            if (name, leg_name, target, continuation.__name__) in CUT_FIRED:
-                # Named for the lead (`CUT_FIRED`): it must still break.
-                broken += [] if found else [f"{where}: named in CUT_FIRED, and passes"]
-                continue
             broken += [f"{where}: {each}" for each in found]
     if broken:
         pytest.fail(f"{len(broken)} broken:\n" + "\n".join(broken), pytrace=False)
@@ -173,7 +152,6 @@ def run_case(make_fake_openalgo: Any, tmp_path: Any, caplog: Any, case: Case) ->
 
 __all__ = [
     "CANCELLED",
-    "CUT_FIRED",
     "DEFAULT",
     "FIRED",
     "FULL_SWEEP",

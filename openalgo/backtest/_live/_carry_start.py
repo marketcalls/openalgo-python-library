@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._journal_carry import DayClose
+from ._journal_gtt_rows import GttTerms
 from ._preflight_carry import CarriedPosition, carried_positions, held_rupees
 from ._types import Mode
 from .journal import Journal
@@ -45,11 +46,14 @@ from .journal import Journal
 #: The keys of a day-close record the session adds beside the kernel's carried state
 #: (`_session_carry`): each carried leg's reference of the broker's units read at the close,
 #: each stop GTT the close did not confirm, each one it did (by kernel id), and the
-#: journal's GTT (its `seq`) each carried kernel GTT is bound to.
+#: journal's GTT (its `seq`) each carried kernel GTT is bound to; and, in a record rebuilt
+#: after a session that stopped without its close, the terms the broker may hold for a
+#: journal's GTT instead of the journal's (`_carry_rebuild_gtts`: a cut under way).
 REFERENCES_KEY = "gtt_references"
 UNCONFIRMED_KEY = "gtts_not_confirmed"
 CONFIRMED_KEY = "gtts_confirmed"
 BINDINGS_KEY = "gtt_bindings"
+MAY_HOLD_KEY = "gtts_may_hold"
 #: Half a paisa: two capitals closer than it are the same capital.
 _PAISA = 0.005
 
@@ -231,7 +235,9 @@ class CarriedReference:
     book today judges it). `own` is what the session's own orders had filled on the leg
     then, as the order path counts them now: 0 across days (it follows today's orders
     only); a same-day restart's reference from a save of the day gives its count
-    (`_restart_references`)."""
+    (`_restart_references`). `also` are the terms the broker may hold for the GTT instead
+    of the journal's, which a rebuilt record names (`MAY_HOLD_KEY`): its fall is judged by
+    either (the lead's ruling 3 of 2026-11-30)."""
 
     seq: int
     leg: tuple[str, str, str]
@@ -239,6 +245,7 @@ class CarriedReference:
     read_ns: int
     confirmed: bool
     own: int = 0
+    also: GttTerms | None = None
 
 
 def gtt_seqs(record: DayClose) -> dict[int, int]:
@@ -264,6 +271,7 @@ def carried_references(journal: Journal, day: dt.date) -> list[CarriedReference]
         state = record.carried
         confirmed_ids = {int(gtt_id) for gtt_id in state.get(CONFIRMED_KEY, [])}
         legs = {int(gtt["gtt"]): _gtt_leg(state, gtt) for gtt in state.get("gtts", [])}
+        others = may_hold(state)
         for reference in state.get(REFERENCES_KEY, []):
             leg = (reference["symbol"], reference["exchange"], reference["product"])
             if not reference["settled"]:
@@ -272,8 +280,34 @@ def carried_references(journal: Journal, day: dt.date) -> list[CarriedReference]
             for gtt_id, seq in gtt_seqs(record).items():
                 if legs.get(gtt_id) == leg:
                     confirmed = gtt_id in confirmed_ids
-                    found.append(CarriedReference(seq, leg, units, read_ns, confirmed))
+                    also = others.get(seq)
+                    found.append(CarriedReference(seq, leg, units, read_ns, confirmed, also=also))
     return found
+
+
+def may_hold_record(seq: int, terms: GttTerms) -> dict[str, Any]:
+    """The `MAY_HOLD_KEY` row of journal GTT `seq`, whose broker may hold `terms`."""
+    return {
+        "seq": seq,
+        "side": terms.side,
+        "trigger_price": terms.trigger_price,
+        "limit_price": terms.limit_price,
+        "quantity": terms.quantity,
+    }
+
+
+def may_hold(state: Mapping[str, Any]) -> dict[int, GttTerms]:
+    """The terms the broker may hold instead of the journal's, by journal GTT, that a
+    carried `state` names (`MAY_HOLD_KEY`; none in a close's own record)."""
+    return {
+        int(row["seq"]): GttTerms(
+            str(row["side"]),
+            float(row["trigger_price"]),
+            float(row["limit_price"]),
+            int(row["quantity"]),
+        )
+        for row in state.get(MAY_HOLD_KEY) or []
+    }
 
 
 def _gtt_leg(state: Mapping[str, Any], gtt: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -298,6 +332,7 @@ def _amount(rupees: float) -> str:
 __all__ = [
     "BINDINGS_KEY",
     "CONFIRMED_KEY",
+    "MAY_HOLD_KEY",
     "REFERENCES_KEY",
     "UNCONFIRMED_KEY",
     "CarryAtStart",
@@ -308,6 +343,8 @@ __all__ = [
     "carried_references",
     "restart_capital_refusals",
     "gtt_seqs",
+    "may_hold",
+    "may_hold_record",
     "preflight_terms",
     "read_carry",
 ]

@@ -27,7 +27,9 @@
   read's time and whether the session's own fills on the leg had settled then; without
   that read (a Ctrl+C), the last reconciliation read's, settled when no order of the leg
   works (a strategy GTT order resting as a GTT counts for none) and no own fill on it came
-  within `_own_fills.POSITION_BOOK_LAG_S` before it. A
+  within `_own_fills.POSITION_BOOK_LAG_S` before it; a read that is not settled keeps the
+  settled reference before it when it shows the same units (nothing moved the leg between
+  them: an exit decided and not filled yet, the review of unit N5d, round 6, finding 3). A
   read whose units are not the leg's (one-sided for CNC: the user's own units beyond it
   count for nothing, `_broker_units.strategy_units`) is never settled: the leg's stop GTT
   may have fired, and a fall measured from such a reference would take a GTT that fired
@@ -201,8 +203,11 @@ class CarriedLegs:
                 trader.exchange,
                 trader.product,
             )
-            if units is not None:
-                settled = self._settled(trader, message.started_ns) and _holds_leg(trader, units)
+            if units is None:
+                continue
+            settled = self._settled(trader, message.started_ns) and _holds_leg(trader, units)
+            kept = self.references.get(trader.name)
+            if settled or kept is None or not kept.settled or kept.units != units:
                 self.references[trader.name] = LegReference(units, message.started_ns, settled)
 
     def write(self, trader: Trader) -> None:

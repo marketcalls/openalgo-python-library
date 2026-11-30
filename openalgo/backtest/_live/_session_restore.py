@@ -75,7 +75,7 @@ from ._session_restore_gtts import restore_gtts
 from ._session_saved import Saved
 from ._session_stop import CTRL_C, ERROR
 from ._session_trader import Trader
-from ._stops_gtt import overnight
+from ._stops_gtt import gtt_untold, overnight
 from ._stops_kernel import protect
 from ._stops_report import stop_words
 from ._types import (
@@ -338,12 +338,14 @@ def protect_restored(session: Any, wait_s: float) -> None:
 
 def _covered(session: Any, trader: Trader) -> bool:
     """Whether the leg needs nothing more of the start: flat, held by the exit guard (no
-    stop beyond the broker's units), with no stop rule, or covered by its confirmed stop."""
+    stop beyond the broker's units), with no stop rule, or covered by its confirmed stop
+    and by stop GTTs the restart could not tell or found gone, which the start leaves as
+    they are (`_stops_gtt.gtt_untold`)."""
     units = round(abs(trader.open_units()))
     stops = session.stops
     if units == 0 or session.reconcile.holds(trader) or not stops.leg(trader).guarded:
         return True
-    return stops.covered(trader) >= units
+    return stops.covered(trader) + gtt_untold(trader)[0] >= units
 
 
 def restart_lines(session: Any) -> list[str]:

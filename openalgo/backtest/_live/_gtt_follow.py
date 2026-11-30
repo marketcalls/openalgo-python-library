@@ -41,7 +41,9 @@ a read shows it resting.
 today (one carried from a day it last rested on may have fired on a day no session ran,
 whose orders today's books do not hold: 4.3); otherwise the order
 book is read every `CHILD_READ_EVERY_S` for `CHILD_SEARCH_S`: one candidate is the child
-(TRIGGERED), several a MISMATCH naming them, never a guess. A GTT taken over after the
+(TRIGGERED), and so is the one of several of the child's very shape (`_gtt_child.exact_child`);
+otherwise several are a MISMATCH naming them, never a guess, whose words say to cancel by
+hand those still working that would sell units the account does not hold. A GTT taken over after the
 replace of a modify that cannot be told is looked for by both sets of terms (the lead's
 ruling N3b-0 (a): `Followed.also`), and so is one whose modify a restart hands while the
 journal shows it went from the book with that modify under way (`_gtt_send`). None by
@@ -75,7 +77,13 @@ from typing import Any
 
 from .._layout import NANOS_PER_SECOND
 from ._gtt_book import GttRow, Seen
-from ._gtt_child import CHILD_READ_EVERY_S, CHILD_SEARCH_S, child_candidates, child_units
+from ._gtt_child import (
+    CHILD_READ_EVERY_S,
+    CHILD_SEARCH_S,
+    child_candidates,
+    child_units,
+    exact_child,
+)
 from ._gtt_follow_intake import FollowerIntake
 from ._gtt_follow_unanswered import UnansweredPlaces
 from ._gtt_followed import ENDINGS, Followed, other_terms, unknown_status
@@ -279,10 +287,14 @@ class GttFollower(FollowerIntake, UnansweredPlaces):
         found = child_candidates(
             followed.gtt, rows, since_ns=followed.active_ns, taken=self.taken, also=followed.also
         )
-        if found.child is not None:
-            self._outcomes.triggered(followed, found.child, child_units(rows, found.child))
+        child = found.child or exact_child(followed.gtt, rows, found, followed.also)
+        if child is not None:
+            self._outcomes.triggered(followed, child, child_units(rows, child))
         elif found.every:
-            words = f"orders {', '.join(found.every)} could each be its child"
+            words = (
+                f"orders {', '.join(found.every)} could each be its child: cancel by hand "
+                "any of them still working that would sell units the account does not hold"
+            )
             self._outcomes.unresolved(followed, words, found.every)
         elif followed.since_ns is not None and now - followed.since_ns >= CHILD_SEARCH_S * _NS:
             self._settle_gone(followed, followed.since_ns)

@@ -10,7 +10,13 @@ lead's ruling N5c-2), split from it so each module keeps one job.
   round 3: a `validity="gtt"` entry that fires while no session runs is then the
   strategy's, its rise from the reference by its units); nor is an order the save holds as
   not sent, which never reached the broker (the review of unit N5d, round 4: an exit that
-  waited for a cut of the stop GTT the crash caught, whose GTT then fired). With none, a
+  waited for a cut of the stop GTT the crash caught, whose GTT then fired), or one whose
+  intent the journal never recorded (round 6: that exit released once the cut was
+  confirmed, the crash before its intent was written); nor is an order that only closes the
+  leg (reduce-only), whose fill after the read can only lower the leg: a fall by exactly a
+  stop GTT's units is then that GTT's fire or that exit's fill, and either leaves the leg
+  at the units the books show (the lead's ruling 3 of 2026-11-30: its place unanswered at
+  the crash, that exit cannot be told on a later day). With none, a
   stop GTT gone from the next start's book is a mismatch, as for any record without one.
 - **Each carried GTT that reference confirms**: the journal's state history shows a read
   of the GTT book found it resting at the reference's read, so it had not fired then (the
@@ -18,6 +24,9 @@ lead's ruling N5c-2), split from it so each module keeps one job.
   the read, is not asked). The others are named not confirmed (`NOT_CONFIRMED`: no close
   read was made, so the start's first read of the GTT book judges them).
 - **The journal's GTT each carried GTT is bound to**, by kernel id (`BINDINGS_KEY`).
+- **The terms the broker may hold** for a journal's GTT instead of the journal's
+  (`MAY_HOLD_KEY`): a cut of its units under way at the stop (`_carry_rebuild_gtts`), by
+  which the next start's follower judges the leg's fall too (`_carry_start.may_hold`).
 
 Times are UTC nanoseconds, quantities whole units. Run by the main thread at the start.
 """
@@ -30,8 +39,15 @@ from typing import Any
 
 from .._engine import call
 from ._broker_units import strategy_units
-from ._carry_start import BINDINGS_KEY, CONFIRMED_KEY, REFERENCES_KEY, UNCONFIRMED_KEY
-from ._journal_gtt_rows import GttBinding, GttState
+from ._carry_start import (
+    BINDINGS_KEY,
+    CONFIRMED_KEY,
+    MAY_HOLD_KEY,
+    REFERENCES_KEY,
+    UNCONFIRMED_KEY,
+    may_hold_record,
+)
+from ._journal_gtt_rows import GttBinding, GttState, GttTerms
 from ._plan_catch_up import INSTRUMENT
 from .journal import Journal
 
@@ -48,13 +64,15 @@ def add_record_parts(
     journal: Journal,
     day: dt.date,
     working: set[int],
+    may_hold: Mapping[int, GttTerms],
 ) -> None:
     """Add to `carried` (the kernel's carried state of the session of `day`) what a close's
     record adds (module docstring): the leg's reference, from the save's `saved_state`
     while no kernel order was `working` when the session stopped; each carried GTT it
-    confirms, and each other named not confirmed; and the journal's GTT each carried GTT
-    is bound to (`rows`, by kernel id). Raises JournalError when the journal cannot be
-    read."""
+    confirms, and each other named not confirmed; the journal's GTT each carried GTT is
+    bound to (`rows`, by kernel id); and the terms the broker may hold for a journal's GTT
+    instead of the journal's (`may_hold`, by journal GTT). Raises JournalError when the
+    journal cannot be read."""
     reference = _reference(saved_state, carried, journal, day, working)
     gtts = [int(gtt["gtt"]) for gtt in carried.get("gtts", []) if int(gtt["gtt"]) in rows]
     read_ns = int(reference[0]["read_ns"]) if reference else None
@@ -67,6 +85,7 @@ def add_record_parts(
         if gtt not in confirmed
     ]
     carried[BINDINGS_KEY] = [{"gtt": gtt, "seq": rows[gtt].seq} for gtt in gtts]
+    carried[MAY_HOLD_KEY] = [may_hold_record(seq, terms) for seq, terms in sorted(may_hold.items())]
 
 
 def resting_gtt_orders(engine: Any, product: str) -> set[int]:
@@ -83,15 +102,32 @@ def resting_gtt_orders(engine: Any, product: str) -> set[int]:
     }
 
 
-def quiet_orders(engine: Any, saved: Any, pairs: Mapping[int, int]) -> set[int]:
+def quiet_orders(engine: Any, saved: Any, pairs: Mapping[int, int], journal: Journal) -> set[int]:
     """The kernel orders of `engine` (the rebuilt session) that cannot have filled after the
     save's read though they work in the kernel, which the leg's reference stands beside
     (module docstring): the strategy's GTT orders resting at the broker as GTTs
-    (`resting_gtt_orders`), and the orders `saved` (a `_session_saved.Saved`) holds as not
-    sent, which never reached the broker (`pairs` maps the save's kernel orders to the
-    rebuilt session's)."""
+    (`resting_gtt_orders`), the orders `saved` (a `_session_saved.Saved`) holds as not
+    sent, and those it holds bound to no broker order whose intent `journal` never
+    recorded (the journal records each intent before its call): neither reached the broker
+    (`pairs` maps the save's kernel orders to the rebuilt session's). Raises JournalError
+    when the journal cannot be read."""
     unsent = {new for old, new in pairs.items() if not saved.sent.get(old, False)}
-    return resting_gtt_orders(engine, saved.product) | unsent
+    unrecorded = {
+        new
+        for old, new in pairs.items()
+        if (order := saved.orders.get(old)) is not None
+        and not order.order_id
+        and journal.intent(order.intent.intent_id) is None
+    }
+    closing = {new for new in pairs.values() if _closes_only(engine, new)}
+    return resting_gtt_orders(engine, saved.product) | unsent | unrecorded | closing
+
+
+def _closes_only(engine: Any, kernel_order: int) -> bool:
+    """Whether `kernel_order` of `engine` only closes the leg (reduce-only): its fill can
+    only lower the leg's units toward flat (module docstring)."""
+    order = call(engine.order, kernel_order)
+    return order is not None and bool(order.get("reduce_only"))
 
 
 def _reference(
