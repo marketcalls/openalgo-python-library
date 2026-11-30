@@ -21,6 +21,7 @@ import pandas as pd
 import pytest
 
 import openalgo.backtest as bt
+from openalgo.backtest._session_time_check import check_session_times
 from openalgo.backtest.calendar import default_calendar
 from openalgo.backtest.errors import ConfigError
 
@@ -134,3 +135,19 @@ def test_a_special_session_with_hours_of_its_own_does_not_refuse_a_time():
     )
 
     assert result.assumptions["entry_until"] == "15:00"
+
+
+class NoSessionsAsked:
+    """A calendar that fails the test when asked for its sessions."""
+
+    def sessions(self, *_):
+        pytest.fail("the calendar's sessions were read for a run that gives no time")
+
+
+def test_a_run_that_gives_no_time_does_not_read_the_calendar():
+    # Review round 1 of unit N5f, finding 7: every run is checked, and most give no time.
+    times = dict.fromkeys(("entry_from", "entry_until", "square_off"))
+    span = {"exchange": "NSE", "start": dt.date(2026, 11, 2), "end": dt.date(2026, 11, 6)}
+    plan = type("Plan", (), {**times, **span})
+
+    check_session_times(plan, NoSessionsAsked())

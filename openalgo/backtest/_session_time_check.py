@@ -43,9 +43,11 @@ def check_session_times(plan: RunPlan, calendar: Any) -> None:
     run on `calendar` (module docstring), naming the first such session, its hours and the
     times every regular session of the run takes."""
     given = {name: getattr(plan, name) for name in TIMES if getattr(plan, name) is not None}
+    if not given:
+        return
     sessions = calendar.sessions(plan.exchange, plan.start, plan.end)
     regular = sessions[sessions["kind"] == REGULAR_SESSION].reset_index(drop=True)
-    if not given or regular.empty:
+    if regular.empty:
         return
     opens, closes = _seconds_of_day(regular, "open"), _seconds_of_day(regular, "close")
     for name, value in given.items():
