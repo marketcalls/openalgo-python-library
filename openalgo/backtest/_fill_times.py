@@ -1,5 +1,5 @@
 """When each fill of a run happened, and so when each of its trades opened and closed (the
-lead's ruling N5f-5).
+lead's ruling N5f-5), and when each futures settlement was posted.
 
 The kernel stamps every fill, as every event, with the slice it happened in: `slice_ts`, the
 open of the slice's base bar. A fill at that open, or at a level inside the bar, is timed so
@@ -16,6 +16,11 @@ entry time is the kernel's. A close fill closes the whole position, last in its 
 8 of the slice), so the trade it closes is the last of its instrument and product to close
 in that slice (the kernel numbers trades in the order they closed); that trade ends at the
 slice's close. The events, and the fills a strategy's callbacks get, keep the slice's open.
+
+A settlement posting (the daily mark to market, a settlement at expiry) is made at the
+session's close, in step 8 of its last slice, at the session's settlement price; it is timed
+at that slice's close too, with the expiry fill it goes with (review round 1 of unit N5f,
+finding 4).
 """
 
 from __future__ import annotations
@@ -46,6 +51,15 @@ def fill_times(output: Mapping[str, Any]) -> np.ndarray:
     return times
 
 
+def slice_close_times(output: Mapping[str, Any], slice_opens: Any) -> np.ndarray:
+    """The UTC nanosecond close of the slice of the kernel's result `output` that opens at
+    each of `slice_opens` (UTC nanoseconds, a `slice_ts` column): the first slice close
+    after it, as a run's slices follow one another without overlap."""
+    closes = _slice_closes(output)
+    opens = np.asarray(slice_opens, dtype=np.int64)
+    return closes[np.searchsorted(closes, opens, side="right")]
+
+
 def exit_times(output: Mapping[str, Any]) -> np.ndarray:
     """The UTC nanosecond instant each closed trade of the kernel's result `output` ended:
     its closing fill's (module docstring), in the trades table's order."""
@@ -70,4 +84,4 @@ def exit_times(output: Mapping[str, Any]) -> np.ndarray:
     return exits
 
 
-__all__ = ["CLOSE", "exit_times", "fill_times"]
+__all__ = ["CLOSE", "exit_times", "fill_times", "slice_close_times"]

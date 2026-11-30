@@ -562,6 +562,18 @@ def test_with_roll_none_the_position_is_settled_at_expiry_on_the_expiry_session(
     assert result.settlements["kind"].iloc[-1] == "expiry"
 
 
+def test_each_settlement_posting_is_timed_at_the_close_of_its_session():
+    # Review round 1 of unit N5f, finding 4: the postings are made in step 8, at the close
+    # of each session from 09-23 to 09-26 (15:30 IST); the expiry posting is timed with the
+    # expiry fill and the trade it closes.
+    result = _run(roll=None)
+    closes = [dt.datetime(2024, 9, day, 15, 30, tzinfo=IST) for day in (23, 24, 25, 26)]
+
+    assert list(result.settlements["time"]) == closes
+    assert result.settlements["time"].iloc[-1] == result.fills["time"].iloc[-1]
+    assert result.settlements["time"].iloc[-1] == result.trades["exit_time"].iloc[-1]
+
+
 def test_with_roll_none_the_series_is_adjusted_by_the_last_trading_days_closes():
     # October 25,400.00 less September 25,300.00 at the close of 09-26.
     result = _run(roll=None)
