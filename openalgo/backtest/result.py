@@ -4,10 +4,9 @@ The tables are pandas DataFrames built from the kernel's result columns. Every t
 tz-aware IST datetime (the `time` column of each table, and `entry_time`, `exit_time`,
 `decided_at`, `good_until`) and every date an IST date (`date` columns); their UTC
 nanoseconds are kept only in the `*_ts` columns beside them. Instruments are named
-by symbol. Prices and money are rupees, quantities units. A fill, and a trade's entry
-and exit, are timed when they happened: at the open of the bar they filled in, or at its
-close for a fill at the close (`_fill_times`). Every
-table has the same columns whether or not it has rows (`_result_tables`).
+by symbol. Prices and money are rupees, quantities units. Fills, trades and settlements
+are timed when they happened (`_fill_times`). Every table has the same columns whether or
+not it has rows (`_result_tables`).
 
 Built: `fills`, `orders`, `trades`, `equity`, `returns`, `positions` (the position
 history), `events`, `risk_events`, `stale_marks`, `final_positions`, `gross_pnl`,
@@ -119,10 +118,8 @@ class Result(AnalysisMethods, ExportMethods):
         slippage (the open, a level, a last close) times units and multiplier, positive
         when worse, 0 for a resting limit, NaN for a fill a broker priced (none
         modelled). It is already in the fill price, so in the P&L: shown, not deducted
-        again. `time` is when the fill happened: the IST open of its slice (`slice_ts`)
-        for a fill at the open or at a level, the slice's close for a fill at the close
-        (`fill_at` "close"), so on daily bars an exit at the session's last close is
-        timed at that close (`_fill_times`)."""
+        again. `time` is when it happened: its slice's IST open (`slice_ts`), or the
+        slice's close for a fill at the close (`fill_at` "close", `_fill_times`)."""
         frame = self._table("fills", None)
         frame.insert(0, "time", ist_times(fill_times(self._output)))
         return frame
@@ -164,8 +161,7 @@ class Result(AnalysisMethods, ExportMethods):
         (`fills`): "filled_at_last_close" for an exit at a last close, and in a live session
         "price_unverified" for a fill whose price the broker did not report (the contract
         note holds it) and "missed_day" for one made on a day no session ran.
-        `entry_time` and `exit_time` (`entry_ts`, `exit_ts`: the same in UTC nanoseconds)
-        are the times of the fills that opened and closed the trade (`fills`)."""
+        `entry_time` and `exit_time` are its opening and closing fills' times (`fills`)."""
         frame = self._table("trades", None)
         frame["exit_ts"] = exit_times(self._output)
         frame.insert(1, "entry_time", ist_times(frame["entry_ts"]))
