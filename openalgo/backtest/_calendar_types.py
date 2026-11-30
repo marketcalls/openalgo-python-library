@@ -10,6 +10,9 @@ from .errors import ConfigError
 
 #: Session kinds, by native code.
 SESSION_KINDS = ("regular", "special")
+#: The kind of a session on the exchange's regular hours; a special one (a Muhurat or a
+#: weekend session) has hours of its own.
+REGULAR_SESSION = SESSION_KINDS[0]
 #: Where a bar sits against the session of its IST date, by the native code that
 #: `Calendar.check_intraday` returns in `placement`.
 PLACEMENTS = ("in_session", "pre_open", "post_close", "closed_day", "off_lattice")
@@ -88,6 +91,7 @@ def grid_mask(grid: pd.DataFrame, exchange: str, column: str = "active") -> np.n
 
 __all__ = [
     "PLACEMENTS",
+    "REGULAR_SESSION",
     "SESSION_KINDS",
     "CalendarWarning",
     "IntradayTimes",
