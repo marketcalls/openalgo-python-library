@@ -216,19 +216,22 @@ def test_broker_walk_stops_at_the_first_empty_window_that_had_a_session():
 
 
 def test_empty_window_between_cached_sessions_does_not_end_the_broker_walk(tmp_path):
-    # The broker has no bars for Wednesday 2024-01-10, a session by the calendar (as a
+    # The broker has no bars for Wednesday 2024-03-13, a session by the calendar (as a
     # holiday the calendar does not know), and the cache holds the sessions around it.
-    wednesday, friday = dt.date(2024, 1, 10), dt.date(2024, 1, 19)
+    # The two ranges asked are 73 days apart, two of zerodha's 60-day windows as one range,
+    # so they are asked as two (`_empty_answers.ranges_to_ask`).
+    wednesday, friday = dt.date(2024, 3, 13), dt.date(2024, 3, 29)
     client = _client(days=[day for day in days_between(START, friday) if day != wednesday])
     cached = {"source": "api", "cache_dir": tmp_path}
-    for first, last in [(dt.date(2024, 1, 8), dt.date(2024, 1, 9)), (dt.date(2024, 1, 11), friday)]:
+    around = [(dt.date(2024, 1, 8), dt.date(2024, 3, 12)), (dt.date(2024, 3, 14), friday)]
+    for first, last in around:
         server_load(client, "5m", first, last, calendar=CAL, now_ns=NOW, **cached)
     client.calls.clear()
     result = server_load(client, "5m", START, friday, calendar=CAL, now_ns=NOW, **cached)
-    assert _windows(client) == [("2024-01-10", "2024-01-10"), ("2024-01-01", "2024-01-05")]
+    assert _windows(client) == [("2024-03-13", "2024-03-13"), ("2024-01-01", "2024-01-05")]
     assert result.meta.fetch.stopped is None
     assert result.meta.short_history is False
-    assert len(result.bars) == 14 * BARS_PER_DAY_5M  # 15 weekdays, Wednesday 10th without bars
+    assert len(result.bars) == 64 * BARS_PER_DAY_5M  # 65 weekdays, Wednesday 13th without bars
 
 
 @pytest.mark.parametrize("chunk_days", [1, 2, 3])

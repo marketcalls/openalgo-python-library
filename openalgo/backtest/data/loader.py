@@ -22,10 +22,10 @@ from .._layout import NANOS_PER_SECOND, parse_interval
 from .._messages import counted
 from .._protocols import SessionCalendar
 from ..errors import ConfigError, DataError, NoDataError, ServerError
-from ._empty_answers import empty_sessions_to_record
+from ._empty_answers import ranges_to_ask, record_empty_answers, runs_of
 from ._finish import PERIOD_UNITS, BarsResult, LoadMetadata, LoadRequest, finish
 from ._sessions import NowLike, Sessions, ist_days, resolve_now, to_date
-from .cache import RawCache, SeriesKey, is_settled
+from .cache import CachedRows, RawCache, SeriesKey, is_settled
 from .corporate_actions import CorporateAction, declared
 from .fetching import DateRange, bucket_days
 from .files import Files
@@ -344,7 +344,9 @@ def _through_cache(
     refresh: bool,
 ) -> np.ndarray:
     """The raw rows of the requested dates from the cache, after fetching every
-    session that is missing from it or not settled (all of them with `refresh`)."""
+    session that is missing from it or not settled (all of them with `refresh`). Only
+    those sessions' rows are stored: a settled session asked for again inside a range
+    (`ranges_to_ask`) keeps its cached rows."""
     sessions, now_ns, source = request.sessions, request.now_ns, meta.source
     namespace = f"openalgo-{source}" + (f"-{meta.broker}" if source == "api" else "")
     key = SeriesKey(namespace, request.exchange, request.symbol, request.base)
@@ -363,12 +365,47 @@ def _through_cache(
         if refresh
         or not is_settled(day, cached.fetched_at.get(day), sessions.session(day)[1], source)
     ]
-    ranges = _runs(unsettled, wanted)
+    runs = runs_of(unsettled, wanted)
+    ranges = ranges_to_ask(runs, provider.window_days(source, request.base))
     if not ranges:
         return cached.records
     meta.cache = "refresh" if refresh else ("top-up" if len(cached.records) else "miss")
+    cached_days = set(bucket_days(cached.records).tolist())
+    held = from_day(min(cached_days)) if cached_days else None
+    records = _fetch(request, provider, meta, cached, ranges, held)
+    served = set(bucket_days(records).tolist())
+    kept = [day for day in unsettled if to_day(day) in cached_days and to_day(day) not in served]
+    if kept:
+        meta.warnings.append(
+            "the source returned no rows for "
+            f"{counted(len(kept), 'session that is', 'sessions that are')} in the cache "
+            f"({kept[0]} to {kept[-1]}); the cached rows were kept"
+        )
+    empty = record_empty_answers(request, meta, unsettled, wanted, served | cached_days)
+    fetched_at_s = now_ns // NANOS_PER_SECOND
+    store.write(
+        key, records, runs, fetched_at_s, source=source, broker=meta.broker, empty_days=empty
+    )
+    return store.read(key, request.start, request.end).records
+
+
+def _fetch(
+    request: LoadRequest,
+    provider: OpenAlgoProvider,
+    meta: LoadMetadata,
+    cached: CachedRows,
+    ranges: list[DateRange],
+    oldest_held: dt.date | None,
+) -> np.ndarray:
+    """The raw rows of `ranges` from the load's source, its report in `meta.fetch`. A
+    broker's walk is told `oldest_held`, the oldest IST date the cache holds rows for (None
+    when it holds none), so an empty window as new is a gap, not the start of the history
+    (`HistoryFetcher.collect`). Raises the fetch's DataError, or ServerError, with the
+    cache's notes first when it had files to fetch again (`cached.notes`)."""
     try:
-        records, meta.fetch = provider.collect(request.series, ranges, source, sessions, now_ns)
+        records, meta.fetch = provider.collect(
+            request.series, ranges, meta.source, request.sessions, request.now_ns, oldest_held
+        )
     except DataError as exc:
         if not cached.notes:
             raise
@@ -377,33 +414,7 @@ def _through_cache(
             # A server that cannot answer stays a ServerError, so a caller can tell it apart.
             raise ServerError(message, rate_limited=exc.rate_limited) from exc
         raise DataError(message) from exc
-    served = set(bucket_days(records).tolist())
-    cached_days = set(bucket_days(cached.records).tolist())
-    kept = [day for day in unsettled if to_day(day) in cached_days and to_day(day) not in served]
-    if kept:
-        meta.warnings.append(
-            "the source returned no rows for "
-            f"{counted(len(kept), 'session that is', 'sessions that are')} in the cache "
-            f"({kept[0]} to {kept[-1]}); the cached rows were kept"
-        )
-    empty = empty_sessions_to_record(source, meta.fetch.answered, unsettled, served | cached_days)
-    fetched_at_s = now_ns // NANOS_PER_SECOND
-    store.write(
-        key, records, ranges, fetched_at_s, source=source, broker=meta.broker, empty_days=empty
-    )
-    return store.read(key, request.start, request.end).records
-
-
-def _runs(days: list[dt.date], among: list[dt.date]) -> list[DateRange]:
-    """Group `days` into ranges of days that follow each other in `among`."""
-    position = {day: index for index, day in enumerate(among)}
-    ranges: list[DateRange] = []
-    for day in days:
-        if ranges and position[day] == position[ranges[-1][1]] + 1:
-            ranges[-1] = (ranges[-1][0], day)
-        else:
-            ranges.append((day, day))
-    return ranges
+    return records
 
 
 __all__ = ["BarsResult", "LoadMetadata", "load_bars", "own_reader"]

@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ._entry_bars import announce_no_entry_bar
 from ._messages import counted
 from ._pipeline import begin, conclude, load
 from ._portfolio_driver import drive_fund
@@ -187,11 +188,12 @@ def member_line(plan: PortfolioPlan, index: int, records: Mapping[str, Any]) -> 
 def announce(results: Mapping[str, Result]) -> None:
     """Issue, per strategy and named by it, the warnings `bt.backtest` ends a run of one
     strategy with: orders not placed for a reason the run did not ask for
-    (OrdersNotPlacedWarning) and a wait inside the run for the indicators
-    (WarmUpWarning)."""
+    (OrdersNotPlacedWarning), a wait inside the run for the indicators (WarmUpWarning)
+    and no bar to enter on or hold from (EntryWindowWarning)."""
     for name, result in results.items():
         announce_unplaced(result, strategy=name)
         announce_wait(result, strategy=name)
+        announce_no_entry_bar(result, strategy=name)
 
 
 def run_portfolio(strategy: Any, client: Any, args: Mapping[str, Any]) -> PortfolioResult:

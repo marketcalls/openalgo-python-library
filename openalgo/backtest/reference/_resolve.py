@@ -24,6 +24,7 @@ from .._protocols import SessionCalendar
 from ..errors import ConfigError, ReferenceDataError
 from . import tick_rules
 from ._rows import RefRow
+from ._run_words import SYMBOLS_ROW_STATES
 from ._store import how_to_supply, warn
 from ._term_sources import (
     CashSource,
@@ -59,8 +60,8 @@ def _no_source_error(request: Request, term: str) -> ReferenceDataError:
         f"No {term} is known for {parsed.symbol} on {parsed.exchange} on "
         f"{request.day.isoformat()}. The built-in tables cover NFO and BFO contracts, MCX "
         "futures and NSE currency futures on USDINR, EURINR, GBPINR and JPYINR only. "
-        "Elsewhere the lot unit differs between brokers, so a 'symbols' row "
-        "must state lot_size, multiplier (rupees per one-rupee move per unit of quantity) "
+        f"Elsewhere the lot unit differs between brokers, {SYMBOLS_ROW_STATES} "
+        "lot_size, multiplier (rupees per one-rupee move per unit of quantity) "
         f"and settlement for the exact contract. {how_to_supply('symbols')}"
     )
 

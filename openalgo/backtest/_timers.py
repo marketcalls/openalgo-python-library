@@ -79,6 +79,10 @@ class Timers:
         label = f"self.every({period!r})"
         self._add(label, self._engine.add_timer_every, PERIODS[period], fn)
 
+    def __len__(self) -> int:
+        """The number of timers registered."""
+        return len(self._timers)
+
     def fire(self, timer_ids: list[int]) -> None:
         """Call the functions of the timers due, in the kernel's order."""
         for timer_id in timer_ids:

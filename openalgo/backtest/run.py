@@ -44,6 +44,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from ._entry_bars import announce_no_entry_bar
 from ._live_verbs import live, record
 from ._messages import not_supported, one_strategy_only
 from ._pipeline import execute, prepare
@@ -55,7 +56,7 @@ from ._strategy_args import SHARED_POOL
 from ._warm_up_notice import announce_wait
 from .errors import ConfigError
 from .reference import Instrument
-from .reference._store import run_wording
+from .reference._store import BACKTEST, run_wording
 from .result import Result
 from .strategy import Strategy
 from .units import Distance
@@ -310,7 +311,7 @@ def backtest(
     """
     arguments = dict(locals())
     # A run reads the built-in tables only: its reference words give the run's advice.
-    with run_wording():
+    with run_wording(BACKTEST):
         if isinstance(strategy, list | tuple):
             return run_portfolio(strategy, client, arguments)
         if not (isinstance(strategy, type) and issubclass(strategy, Strategy)):
@@ -325,6 +326,7 @@ def _run(strategy: type[Strategy], client: Any, args: dict[str, Any]) -> Result:
     result = execute(strategy, prepared, args, record=record)
     announce_unplaced(result)
     announce_wait(result)
+    announce_no_entry_bar(result)
     return result
 
 
@@ -340,7 +342,9 @@ def optimize(strategy: type[Strategy], client: Any = None, **settings: Any) -> A
 
     if isinstance(strategy, list | tuple):
         raise one_strategy_only("bt.optimize")
-    return sweep(strategy, client, **settings)
+    # A sweep takes the arguments of bt.backtest: its reference words give that run's advice.
+    with run_wording(BACKTEST):
+        return sweep(strategy, client, **settings)
 
 
 def rebalance(*args: Any, **settings: Any) -> Any:

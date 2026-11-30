@@ -14,6 +14,7 @@ import pandas as pd
 from ._base_interval import meaning
 from ._causality_checks import RunChecks
 from ._context import RunContext
+from ._entry_bars import entry_bar_warnings
 from ._futures_margin import margin_assumption
 from ._intraday_assumptions import one_clock_time
 from ._manifest import build_manifest
@@ -132,6 +133,7 @@ def finished_result(
             *reject_warnings(output["orders"], [i.kind for i in prepared.instruments]),
             *run.state.warnings(plan.start),
             *prepared.warnings,
+            *entry_bar_warnings(prepared.no_entry, run.context.timers),
             *run.history.warnings,
             *run.timer_warnings,
         ],
