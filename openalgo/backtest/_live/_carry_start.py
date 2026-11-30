@@ -254,20 +254,38 @@ def gtt_seqs(record: DayClose) -> dict[int, int]:
     return {int(row["gtt"]): int(row["seq"]) for row in record.carried.get(BINDINGS_KEY, [])}
 
 
+def _current_records(journal: Journal, day: dt.date) -> list[DayClose]:
+    """The latest day-close record, of a day before `day`, of each strategy of `journal`'s
+    ledger that is `Carried.current` (no session of the strategy ran after it) and that no
+    later save outdates. Raises JournalError when the journal cannot be read."""
+    return [
+        record
+        for name, record in journal.day_closes().items()
+        if record.day < day
+        and Carried(record, journal.last_ran(name, day)).current
+        and journal.saved_after(record, day) is None
+    ]
+
+
+def carried_gtt_seqs(journal: Journal, day: dt.date) -> frozenset[int]:
+    """The journal's GTTs (`seq`) the current day-close records of days before `day` carry
+    bound to a kernel GTT (`_current_records`, `gtt_seqs`): those today's start continues.
+    Raises JournalError when the journal cannot be read."""
+    return frozenset(
+        seq for record in _current_records(journal, day) for seq in gtt_seqs(record).values()
+    )
+
+
 def carried_references(journal: Journal, day: dt.date) -> list[CarriedReference]:
     """Each carried GTT's reference (`CarriedReference`), from the latest day-close record,
     of a day before `day`, of every strategy of `journal`'s ledger: only from a record that
     is `Carried.current` (no session of the strategy ran after it) and that no later save
-    outdates, whose reference was settled, the lead's ruling N5a-1 (3); `confirmed` only
-    for a GTT the record names as confirmed at the close (`CONFIRMED_KEY`), never inferred
-    from one it does not name as unconfirmed. Raises JournalError when the journal cannot
-    be read."""
+    outdates (`_current_records`), whose reference was settled, the lead's ruling N5a-1 (3);
+    `confirmed` only for a GTT the record names as confirmed at the close
+    (`CONFIRMED_KEY`), never inferred from one it does not name as unconfirmed. Raises
+    JournalError when the journal cannot be read."""
     found = []
-    for name, record in journal.day_closes().items():
-        if record.day >= day or not Carried(record, journal.last_ran(name, day)).current:
-            continue
-        if journal.saved_after(record, day) is not None:
-            continue
+    for record in _current_records(journal, day):
         state = record.carried
         confirmed_ids = {int(gtt_id) for gtt_id in state.get(CONFIRMED_KEY, [])}
         legs = {int(gtt["gtt"]): _gtt_leg(state, gtt) for gtt in state.get("gtts", [])}
@@ -340,6 +358,7 @@ __all__ = [
     "CarriedReference",
     "Superseded",
     "capital_refusals",
+    "carried_gtt_seqs",
     "carried_references",
     "restart_capital_refusals",
     "gtt_seqs",

@@ -20,7 +20,9 @@ GTT map (`_venue_gtts`), then what the session must do around it.
   the venue map's fill path, at the trade book's price or the child's limit, with the
   finding's flags (`price_unverified`, and `missed_day` for a GTT that fired on a day no
   session ran: 20-positional-live 3.3, 4.3), and a WARN alert when unverified naming the
-  GTT, the price used and that the contract note holds the true one.
+  GTT, the price used and that the contract note holds the true one. A GTT bound to no
+  trigger ID (a place under way the start took as gone: `_gtt_follow_unanswered`) names its
+  missed child by its journal number.
 - **Ended outside the session**, expired or rejected after placement: the kernel places
   the stop again (or exits flagged `stop_crossed`), the session asks `protect` for the leg
   too (it answers that the stop works when the kernel placed it), and a REJECT alert
@@ -218,7 +220,7 @@ class GttNewsHandler:
         docstring)."""
         session = self._session
         terms, purpose = self._child(trader, GttHandled(GttApplied.CHILD_MISSED, child=child))
-        order_id = missed_child_id(outcome.trigger_id)
+        order_id = missed_child_id(outcome.trigger_id or f"g{outcome.seq}")
         trader.venue.bind_child(child, order_id, terms, purpose)
         update = OrderUpdate(
             order_id=order_id,

@@ -13,7 +13,7 @@ import datetime as dt
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
-from ._carry_start import carried_references
+from ._carry_start import carried_gtt_seqs, carried_references
 from ._gtt_calls import GttCalls
 from ._gtt_follow import GttFollower
 from ._gtt_reads import GttReader
@@ -48,7 +48,9 @@ def gtt_parts(
     """The GTT sender of an order worker and the follower it holds (module docstring),
     through `client` (the orders client), for the session of trading `day`, whose GTTs
     carried from an earlier day take their references from the day-close records
-    (`_carry_start.carried_references`), and whose GTTs of a same-day restart take theirs
+    (`_carry_start.carried_references`; the GTTs those records carry, `carried_gtt_seqs`,
+    are the ones a place under way of an earlier day is judged among), and whose GTTs of a
+    same-day restart take theirs
     from the day's saves (`_restart_references.saved_references`, with `path`'s own fills,
     restored already). Raises JournalError when the journal's GTTs or records cannot be
     read."""
@@ -72,6 +74,7 @@ def gtt_parts(
     follower.restore(
         [*carried_references(journal, day), *saved_references(journal, day, path.own_fills)],
         day,
+        carried_gtt_seqs(journal, day),
     )
     news.unknown_order = follower.order_seen
     calls = GttCalls(client, path=path, guard=guard, budget=budget, sleep=sleep, now=now)

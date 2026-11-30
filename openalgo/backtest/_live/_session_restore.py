@@ -75,9 +75,9 @@ from ._session_restore_gtts import restore_gtts
 from ._session_saved import Saved
 from ._session_stop import CTRL_C, ERROR
 from ._session_trader import Trader
+from ._start_stop_words import start_stop_words
 from ._stops_gtt import gtt_untold, overnight
 from ._stops_kernel import protect
-from ._stops_report import stop_words
 from ._types import (
     LOGGER_NAME,
     AlertKind,
@@ -360,7 +360,7 @@ def restart_lines(session: Any) -> list[str]:
         if units != 0:
             lines.append(
                 f"{trader.name}: resumed {units:g} {trader.symbol} {trader.exchange}, "
-                f"{stop_words(session.stops, trader)}"
+                f"{start_stop_words(session.stops, trader)}"
             )
     return lines
 

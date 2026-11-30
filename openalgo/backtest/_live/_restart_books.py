@@ -27,10 +27,11 @@ broker's units do not show in full, awaits a read (`LegStart.awaits_read`,
 `_restart_fired`).
 An instrument several strategies share is judged as one, the sum of its members' journal
 positions against the broker's net (`_restart_groups`, 18-multi-strategy 4.10). A resumed
-leg whose saved stop does not work in the order book is an ERROR alert now
-(`_restart_stops`). A CNC leg is judged one-sided (`_broker_units.strategy_units`): the
-user's own units beyond it are no unknown position. Times are UTC nanoseconds, quantities
-signed units. Run by the main thread at the start.
+leg whose saved stop does not work in the order book is an ERROR alert now, and so is one
+holding units whose stop GTT's place is under way (`_restart_stops`). A CNC leg is judged
+one-sided (`_broker_units.strategy_units`): the user's own units beyond it are no unknown
+position. Times are UTC nanoseconds, quantities signed units. Run by the main thread at the
+start.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ from ._restart_carried import carried_units, carried_verdict, gone_moves
 from ._restart_fired import fired_verdict, saved_gtts, unseen_entry
 from ._restart_groups import UNEXPLAINED_FLAT_ADVICE, judge_group
 from ._restart_reads import StartBooks, unread_words
-from ._restart_stops import alert_missing_stops, working_stop_words
+from ._restart_stops import alert_missing_stops, alert_unsettled_places, working_stop_words
 from ._restart_unanswered import FiredPlace, fired_places
 from ._session_saved import Saved, another_instrument, read_saved
 
@@ -151,6 +152,7 @@ def judge_start(
         positions = ["the start cannot resume: " + "; ".join(refused)] if refused else []
         raise LiveError(". ".join([*positions, *moved]))
     alert_missing_stops(spec, legs, journal, alerts)
+    alert_unsettled_places(spec, legs, journal, alerts)
     return Restart(legs, own, start.books.started_ns)
 
 

@@ -307,6 +307,11 @@ class StopsSupervisor:
         the engine's (`Reconciler.broker_units`), else None."""
         return self._session.reconcile.broker_units(trader.name)
 
+    def shared(self, trader: Trader) -> bool:
+        """Whether several strategies of the session trade `trader`'s instrument, so its
+        broker units are their net (18-multi-strategy 4.11)."""
+        return len(self._session.groups.members(trader)) > 1
+
     def books_words(self, trader: Trader, units: int) -> str:
         """OpenAlgo's `units` of `trader`'s instrument in a note's words: the net of every
         strategy of the session that trades it, named when there are several

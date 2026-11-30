@@ -349,3 +349,32 @@ def test_an_order_the_session_placed_itself_is_no_child_of_a_place_that_answered
         a_bound_order(journal, "i1", "B-77")
         with pytest.raises(JournalError, match="placed by the session itself"):
             journal.fire_unanswered(recorded(journal), "B-77", 4, note="")
+
+
+# ----- a place under way taken as gone on a later day (the lead's ruling 9 of 2026-11-30) -
+
+
+def test_a_place_that_never_answered_is_taken_as_gone_then_fired_with_no_trigger(path):
+    with started_journal(path) as journal:
+        seq = recorded(journal)
+        journal.take_unanswered_gone(seq, note="no GTT of its shape rests")
+        taken = journal.gtt(seq)
+        journal.set_gtt_state(seq, GttState.FIRED, note="fired, its child missed")
+        gtt, states = journal.gtt(seq), journal.gtt_states(seq)
+
+        assert (taken.state, taken.trigger_id) == (GttState.TRIGGERED, None)
+        assert (gtt.state, gtt.trigger_id) == (GttState.FIRED, None)
+        assert [state for state, _, _ in states][-2:] == [GttState.TRIGGERED, GttState.FIRED]
+        assert states[-2][1] == "no GTT of its shape rests"
+        assert journal.open_gtts() == []
+
+
+def test_only_a_place_that_never_answered_is_taken_as_gone(path):
+    with started_journal(path) as journal:
+        bound = fired(journal)
+        with pytest.raises(JournalError, match="only a place that never answered"):
+            journal.take_unanswered_gone(bound, note="")
+        refused = recorded(journal, 2)
+        journal.set_gtt_state(refused, GttState.NOT_PLACED)
+        with pytest.raises(JournalError, match="only a place that never answered"):
+            journal.take_unanswered_gone(refused, note="")

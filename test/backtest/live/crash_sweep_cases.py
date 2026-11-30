@@ -13,7 +13,9 @@ after a GTT modify reached the broker up to the place of the exit that waited fo
 no session runs, the same day and the next, and the next day with the price gapped below
 the stop's child limit, in a case without the sale by hand; in a case
 with it, the same day with the price gapped through the stop's child limit, the child
-cancelled and the leg sold by hand (`crash_sweep.continue_cancelled_child_sold`). Every
+cancelled and the leg sold by hand (`crash_sweep.continue_cancelled_child_sold`), and the
+stop GTT cancelled and the leg sold by hand, a restart the same day, then the next day
+(`crash_sweep.continue_closed_by_hand_next_day`, the lead's ruling 9 of 2026-11-30). Every
 broken one is named with its crash point, and the case fails listing them all
 (`run_case`).
 
@@ -43,6 +45,7 @@ from crash_sweep import (
     build,
     check,
     continue_cancelled_child_sold,
+    continue_closed_by_hand_next_day,
     continue_fired_next_day,
     continue_fired_same_day,
     continue_gapped_next_day,
@@ -65,9 +68,9 @@ SOLD = (continue_sold_by_hand, continue_next_day_sold_by_hand)
 #: The continuations of a crash point a fire's continuations follow
 #: (`crash_sweep.fire_points`) with the price fallen through the stop while no session
 #: runs, and the next day after a gap below the child's limit, besides the plain ones; and
-#: with a sale by hand, the cancelled child's.
+#: with a sale by hand, the cancelled child's and the cancelled stop GTT's.
 FIRED = (continue_fired_same_day, continue_fired_next_day, continue_gapped_next_day)
-CANCELLED = (continue_cancelled_child_sold,)
+CANCELLED = (continue_cancelled_child_sold, continue_closed_by_hand_next_day)
 #: The default subset (module docstring): (scenario, leg, whether the leg is sold by hand,
 #: (analyzer, history rows)) of each case run by default.
 DEFAULT = (

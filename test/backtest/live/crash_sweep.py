@@ -45,7 +45,11 @@ rests unfilled until the close ends it (`continue_gapped_next_day`; the review o
 round 6, finding 2): the next day's start must protect the leg again; and the same day with
 that gap, the child cancelled by the trader before selling the leg by hand
 (`continue_cancelled_child_sold`; the review of unit N5d, round 5, finding 1): no exit may
-follow the cancelled child for units the account no longer holds.
+follow the cancelled child for units the account no longer holds. And, with a sale by hand,
+the trader cancels the stop GTT and sells the leg while no session runs, a restart the same
+day keeps the leg locked, and the next trading day's start finds the account holding none of
+it with no order of it today (`continue_closed_by_hand_next_day`; the lead's ruling 9 of
+2026-11-30): the leg is closed as a fired stop with no child found, with no lock.
 
 **The invariants** (`check`), over the fake's books and the continuation's outcome:
 never two stop GTTs of one leg active at once; never a GTT placed or modified for more
@@ -131,6 +135,7 @@ JOURNAL_WRITES = (
     "set_gtt_terms",
     "bind_gtt_child",
     "fire_unanswered",
+    "take_unanswered_gone",
     "set_stop",
     "clear_stop",
     "record_version",
@@ -435,7 +440,8 @@ def units_held(venue: Any, leg: Leg) -> int:
 @dataclasses.dataclass
 class Sweep:
     """One crash point's world, its scenario, leg and strategy, the GTT spy, the events,
-    and the units each order of an earlier day filled (the next day's books hold none)."""
+    the units each order of an earlier day filled (the next day's books hold none), and the
+    order IDs of the sales by hand (`sales`: an earlier day's are in no book of today's)."""
 
     world: Any
     scenario: Scenario
@@ -445,6 +451,7 @@ class Sweep:
     gtt_calls: GttCalls
     earlier_fills: dict[str, int] = dataclasses.field(default_factory=dict)
     sold_by_hand: bool = False
+    sales: set[str] = dataclasses.field(default_factory=set)
     continued_ns: int = 0
     lines_from: int = 0
 
@@ -642,6 +649,29 @@ def cancel_working(sweep: Sweep) -> None:
             client.cancelorder(order_id=order.order_id, strategy=order.strategy)
 
 
+def cancel_stop_gtts(sweep: Sweep) -> None:
+    """Cancel every GTT of the sweep's strategy resting at the fake, as the trader would
+    by hand."""
+    fake, name = sweep.world.fake, sweep.strategy.__name__
+    client = fake.client()
+    for gtt in fake.gtts(fake.mode):
+        if gtt.active and gtt.strategy == name:
+            client.cancelgttorder(trigger_id=gtt.trigger_id, strategy=gtt.strategy)
+
+
+def continue_closed_by_hand_same_day(sweep: Sweep) -> Any:
+    """`continue_same_day` after the trader cancels the stop GTT and sells the leg by hand
+    while no session runs (module docstring)."""
+    return continue_same_day(sweep, sold_by_hand=True, before_sale=cancel_stop_gtts)
+
+
+def continue_closed_by_hand_next_day(sweep: Sweep) -> Any:
+    """`continue_closed_by_hand_same_day`, then `continue_next_day` (module docstring):
+    the next day's outcome, or the error that refused it."""
+    continue_closed_by_hand_same_day(sweep)
+    return continue_next_day(sweep)
+
+
 def continue_sold_by_hand(sweep: Sweep) -> Any:
     """`continue_same_day` with the leg sold by hand while no session runs."""
     return continue_same_day(sweep, sold_by_hand=True)
@@ -671,6 +701,7 @@ def sell_by_hand(sweep: Sweep) -> None:
             quantity=held,
         )
         world.fake.hide_trades(str(answer["orderid"]), reads=10_000)
+        sweep.sales.add(str(answer["orderid"]))
     rise_at = world.fake.clock.now() + (RESTART_AFTER_S - SOLD_AFTER_S + RISE_AFTER_S) * NS
     if leg is CNC:
         before = world.script.price
@@ -796,6 +827,7 @@ def _sale_taken_as_unanswered(sweep: Sweep) -> bool:
     if not sweep.sold_by_hand or fake.mode is not Mode.LIVE:
         return False
     sales = {order.order_id for order in fake.orders(fake.mode) if order.strategy == "manual"}
+    sales |= sweep.sales
     bound: set[str] = set()
     with journal_of(sweep.world) as journal:
         for day in {DAY1, _day_of(sweep.world)}:
@@ -882,6 +914,11 @@ def _exits_explained(sweep: Sweep, outcome: Any) -> list[str]:
     filled = dict(sweep.earlier_fills)
     filled |= {o.order_id: o.filled for o in fake.orders(fake.mode)}
     missed = {missed_child_id(g.trigger_id) for g in fake.gtts(fake.mode) if not g.active}
+    # A place whose answer the crash lost and that a start took as gone is named by its
+    # journal number (`_session_gtts`).
+    with journal_of(sweep.world) as journal:
+        day_gtts = journal.day_gtts(sweep.strategy.__name__, day=DAY1)
+    missed |= {missed_child_id(f"g{g.seq}") for g in day_gtts if g.trigger_id is None}
     taken: dict[str, int] = {}
     broken = []
     for fill in outcome.fills:
@@ -1021,9 +1058,12 @@ __all__ = [
     "Sweep",
     "alerted",
     "build",
+    "cancel_stop_gtts",
     "cancel_working",
     "check",
     "continue_cancelled_child_sold",
+    "continue_closed_by_hand_next_day",
+    "continue_closed_by_hand_same_day",
     "continue_fired_next_day",
     "continue_fired_same_day",
     "continue_gapped_next_day",

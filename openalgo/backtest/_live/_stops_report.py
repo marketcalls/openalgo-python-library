@@ -58,7 +58,6 @@ from ._order_state import ENTRY_PURPOSES
 from ._session_trader import Trader
 from ._stops_cover import CLOSE_REJECTED, REFUSED_FOR_MARGIN
 from ._stops_gtt import (
-    CHECK_THEN_PLACE,
     gtt_cancelling,
     gtt_gone,
     gtt_trigger_id,
@@ -69,6 +68,7 @@ from ._stops_gtt import (
 )
 from ._stops_kernel import PROTECT_PLACED, order_of
 from ._stops_orders import IN_FLIGHT, Sent, Watched
+from ._stops_untold import check_by_hand, place_by_hand
 from ._types import MARKET, Purpose
 
 #: How an alert says a leg has no stop.
@@ -169,10 +169,10 @@ def left_open(stops: Any, trader: Trader, *, books: bool = True) -> str:
     if held is not None:
         return "; ".join([*parts, held])
     if stop_gtt(trader) and gtt_unconfirmed(trader):
-        # Carried with no stop GTT the close confirmed: it may have fired (`_stops_gtt`).
-        return "; ".join([*parts, CHECK_THEN_PLACE])
+        # No stop GTT the close confirmed: one for the units held at most (`_stops_untold`).
+        return "; ".join([*parts, place_by_hand(stops, trader)])
     if advice == _CHECK:
-        return "; ".join([*parts, CHECK_FIRST])
+        return "; ".join([*parts, check_by_hand(stops, trader, CHECK_FIRST)])
     *before, last = parts
     words = f"{last}, close it by hand" if advice == _CLOSE else f"{last}: {STOP_PROTECTS}"
     return "; ".join([*before, words])

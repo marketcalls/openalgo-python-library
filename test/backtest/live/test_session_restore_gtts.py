@@ -190,3 +190,13 @@ def test_a_restart_after_a_confirmed_cancel_confirms_it_and_the_target_exit_goes
     assert (locks, session.alerts, session.handed) == ([], [], [])
     (target_exit,) = [c for c in engine.take_commands() if c["command"] == "place"]
     assert (target_exit["role"], target_exit["quantity_units"]) == ("exit", 10.0)
+
+
+def test_a_place_under_way_a_start_took_as_gone_is_taken_back_for_the_follower():
+    # A next day's start took a carried place under way as gone, its leg flat at the broker
+    # (TRIGGERED with no trigger ID, the lead's ruling 9 of 2026-11-30), and the process
+    # ended before the follower closed it: a restart takes it back for the follower, which
+    # follows it as gone, never leaving it unsettled.
+    assert settle(view("Active"), row(GttState.TRIGGERED, trigger_id=None)).settle is (
+        Settle.TAKE_BACK
+    )

@@ -356,7 +356,10 @@ def test_a_crash_in_a_replaces_place_continued_the_next_day_places_the_replaceme
     (position,) = outcome.open_positions
     assert (position.units, position.stop_confirmed) == (10, True)
     assert held(world) == 10
-    assert not alerts(caplog, "error")
+    # The one ERROR alert is the start's: the 10 units have no confirmed stop while it
+    # settles the place under way (the lead's ruling 14 of 2026-11-30).
+    (error,) = alerts(caplog, "error")
+    assert "10 units of SBIN NSE have no confirmed stop" in error and "being settled" in error
 
 
 @MODES
@@ -367,8 +370,9 @@ def test_a_leg_carried_without_its_stop_gtt_and_held_back_by_a_mismatch_is_count
     # 14:45:30; the process dies at 14:46 before its stop GTT is placed. 4 of the 10 units
     # are sold by hand. Tuesday's start carries the 10 units without a stop GTT, finds the
     # books at 6 (a mismatch: entries locked, nothing exited) and holds the stop GTT back:
-    # the leg is unprotected with its stop held from the start, and the warning says why,
-    # not that it was opened with no stop.
+    # the leg is unprotected with its stop held from the start, for the 6 units the account
+    # holds (the lead's ruling 11 of 2026-11-30), and the warning says why, not that it was
+    # opened with no stop.
     world = gtt_world(
         make_fake_openalgo, monkeypatch, tmp_path, trades_until=(14, 47), analyzer=analyzer
     )
@@ -399,7 +403,7 @@ def test_a_leg_carried_without_its_stop_gtt_and_held_back_by_a_mismatch_is_count
     assert [c for c in calls(world, *SENDS) if c.ts_ns >= DAY2_START] == []
     assert held(world) == 6
     (window,) = session_result(outcome).unprotected.itertuples()
-    assert (window.units, window.reason, window.from_ns) == (10, "stop held", DAY2_START)
+    assert (window.units, window.reason, window.from_ns) == (6, "stop held", DAY2_START)
     assert (
         "CncLimitEntry: its position of 10 SBIN NSE has no stop at the broker: its stop GTT "
         "is held back while OpenAlgo's books show another position (a reconciliation mismatch)"

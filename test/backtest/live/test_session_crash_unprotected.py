@@ -119,6 +119,39 @@ def test_a_kill_before_the_stop_gtts_place_reached_the_broker_restarts_with_one_
         patch.undo()
 
 
+@MODES
+@BOOKS
+@LEGS
+@DAYS
+def test_a_start_that_settles_a_stop_gtt_place_under_way_alerts_the_units_it_leaves_unprotected(
+    make_fake_openalgo, tmp_path, caplog, analyzer, history, leg, day
+):
+    # The same kill: the restart waits for the window in which the lost call could still
+    # land before it places the stop GTT, and the leg's units have no stop meanwhile. The
+    # start says so at once in an ERROR alert naming them, as it does for an MIS stop lost
+    # at a crash (the lead's ruling 14 of 2026-11-30), and the wait counts as unprotected.
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "entry", leg, analyzer, history, "before placegttorder"
+    )
+    try:
+        caplog.clear()
+        outcome = go_on(sweep, day)
+        name = sweep.strategy.__name__
+        said = [
+            a
+            for a in alerts(caplog, "error")
+            if f"{name}: {leg.units} units of {leg.symbol} {leg.exchange}" in a
+            and "no confirmed stop at the broker" in a
+            and "being settled" in a
+        ]
+        assert len(said) == 1
+        windows = [w for w in outcome.unprotected if w.strategy == name]
+        assert windows
+        assert {w.units for w in windows} == {leg.units}
+    finally:
+        patch.undo()
+
+
 def bought_by_hand(units):
     """At the next day's start, another client of the account buys `units` more of the
     leg: the start's read then shows the leg holding more than the session's units."""
@@ -181,6 +214,33 @@ def test_a_next_day_that_cannot_tell_never_calls_a_stop_gtt_confirmed(
         (figure,) = [part for part in figures if part.startswith("Unprotected")]
         assert int(figure.split(":")[1].split()[0]) >= NEXT_DAY_RUN_S - START_S
         assert unprotected_counted(sweep, outcome, held(sweep)) == []
+    finally:
+        patch.undo()
+
+
+@MODES
+@BOOKS
+@LEGS
+def test_an_untold_stop_gtts_window_holds_the_legs_units_once(
+    make_fake_openalgo, tmp_path, caplog, analyzer, history, leg
+):
+    # The same next day that cannot tell: the leg's only stop is a GTT the restart could
+    # not tell, which covers none of its units, so its window holds the leg's units, never
+    # twice them (the review of unit N5d, round 7, finding 4).
+    sweep, patch = crashed_at(
+        make_fake_openalgo, tmp_path, "entry", leg, analyzer, history, "before placegttorder"
+    )
+    name = sweep.strategy.__name__
+    sweep.world.trace.left_unprotected_by_decision(
+        name, "20-positional-live 3.1: a place under way that cannot be told is never placed"
+    )
+    try:
+        outcome = continue_next_day(sweep, before_start=bought_by_hand(leg.units))
+        untold = [
+            w.units for w in outcome.unprotected if w.strategy == name and w.reason == UNTOLD_REASON
+        ]
+        assert untold
+        assert set(untold) == {leg.units}
     finally:
         patch.undo()
 

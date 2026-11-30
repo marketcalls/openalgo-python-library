@@ -3,7 +3,9 @@
 unit N5a): the close names it not confirmed, with the books to check first, and its
 day-close record gives no reference of the leg's units the broker's books do not bear out,
 so the next start never takes the GTT as ended outside the session and never places a stop
-GTT for units the account does not hold.
+GTT for units the account does not hold. A leg the account holds none of, with no order of
+it in that start's order book, is closed as a fired stop with no child found (the lead's
+ruling 9 of 2026-11-30); with an order of the leg that day, its entries are locked.
 
 The days and the strategies are `carry_samples`': on Monday `CncKept` buys 10 SBIN CNC at
 500.00 with its stop GTT (sell 10 at 497.00 or below, the child's limit 492.00), carried at
@@ -114,11 +116,14 @@ def test_the_next_start_never_places_a_stop_gtt_for_units_the_account_does_not_h
     assert [g.status for g in world.fake.gtts(world.fake.mode) if g.status == "active"] == []
 
 
-def wednesday_from_a_wrong_reference(world):
+def wednesday_from_a_wrong_reference(world, *, order_today=False):
     """Monday's record written with a settled reference of 0 units (as no session of this
     version writes one for a leg of 10) and its stop GTT confirmed: measured from it, the
     GTT that fired on Tuesday looks like one that ended outside the session. Wednesday's
-    session runs to 14:50, past the follower's child search."""
+    session runs to 14:50, past the follower's child search; with `order_today`, another
+    client's BUY LIMIT of SBIN at 400.00 rests in Wednesday's order book from before the
+    start (an order of the leg today, which keeps the flat leg's rule of the lead's ruling 9
+    of 2026-11-30 out)."""
     world.trace.waive("books agree", "the GTT fired on Tuesday: the broker holds none")
     world.trace.waive("protected", "the stop GTT fired on a day no session ran")
     with journal_of(world) as journal:
@@ -128,6 +133,17 @@ def wednesday_from_a_wrong_reference(world):
         journal.put_day_close("CncKept", carried, record.user_state, record.version_id, day=DAY1)
     missed_day(world, DAY2, THROUGH_THE_STOP)
     to_day(world, DAY3)
+    if order_today:
+        world.fake.client().placeorder(
+            strategy="manual",
+            symbol="SBIN",
+            action="BUY",
+            exchange="NSE",
+            price_type="LIMIT",
+            price=400.0,
+            product="CNC",
+            quantity=1,
+        )
     world.stop_at(on(DAY3, 14, 50))
     return world.run(CncKept)
 
@@ -141,11 +157,33 @@ def test_a_stop_gtt_gone_while_the_broker_holds_less_than_the_leg_is_never_place
     )
     (trigger_id,) = [gtt.trigger_id for gtt in world.fake.gtts()]
 
-    wednesday_from_a_wrong_reference(world)
+    wednesday_from_a_wrong_reference(world, order_today=True)
 
-    assert [c for c in calls(world, *SENDS) if c.ts_ns >= on(DAY3, 14, 40, 5)] == []
+    sent = [c for c in calls(world, *SENDS) if c.ts_ns >= on(DAY3, 14, 40, 5)]
+    assert [c for c in sent if c.detail["request"].get("strategy") != "manual"] == []
     (locked,) = [a for a in alerts(caplog, "error") if "Its entries are locked" in a]
     assert f"stop GTT {trigger_id}" in locked
+
+
+@MODES
+def test_a_stop_gtt_gone_while_the_broker_holds_none_of_the_leg_closes_it_as_fired(
+    make_fake_openalgo, monkeypatch, tmp_path, caplog, analyzer
+):
+    # With no order of the leg today, the leg the account holds none of is flat at the
+    # broker whatever happened on Tuesday: closed as a fired stop with no child found, at
+    # its limit, flagged, with no lock, and nothing is placed (the lead's ruling 9).
+    world = carried_world(
+        make_fake_openalgo, monkeypatch, tmp_path, history=False, analyzer=analyzer
+    )
+
+    outcome = wednesday_from_a_wrong_reference(world)
+
+    assert [c for c in calls(world, *SENDS) if c.ts_ns >= on(DAY3, 14, 40, 5)] == []
+    assert [(f.price, f.flags) for f in outcome.fills] == [
+        (492.0, ("price_unverified", "missed_day"))
+    ]
+    assert outcome.open_positions == ()
+    assert not alerts(caplog, "error")
 
 
 def test_its_lock_says_the_broker_holds_less_than_the_leg_and_it_may_have_fired(
@@ -156,7 +194,7 @@ def test_its_lock_says_the_broker_holds_less_than_the_leg_and_it_may_have_fired(
     world = carried_world(make_fake_openalgo, monkeypatch, tmp_path, history=False)
     (trigger_id,) = [gtt.trigger_id for gtt in world.fake.gtts()]
 
-    wednesday_from_a_wrong_reference(world)
+    wednesday_from_a_wrong_reference(world, order_today=True)
 
     (locked,) = [a for a in alerts(caplog, "error") if "Its entries are locked" in a]
     assert locked.startswith(

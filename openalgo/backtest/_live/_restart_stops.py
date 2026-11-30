@@ -6,6 +6,15 @@ what the restart does about it by how the start judged the leg against the broke
 show the broker holding fewer units that no trade explains, or the other side (the exit
 guard then holds a stop for the journal's units), or other orders closed the position.
 
+A CNC or NRML leg whose stop is a GTT and whose stop GTT's place the journal shows under way
+(the process ended after the place was recorded, before its answer) has no confirmed stop
+while the order worker settles that place by the GTT book, which waits out the window in
+which the lost call could still land before placing it once (20-positional-live 3.1
+"Unanswered calls"): an ERROR alert at the start names the units the account holds with no
+confirmed stop and says the place is being settled, as for an MIS stop lost at a crash
+(`alert_unsettled_places`, the lead's ruling 14 of 2026-11-30). A leg the account holds no
+units of is left to the start's judgement of the leg: nothing of it is unprotected.
+
 A leg the start refuses as flat with nothing to explain it (an MIS leg, or a CNC or NRML
 leg under `positional_stops="rearm_daily"`) may leave its saved stop order working at the
 broker, where a trigger would sell, or buy, units the account no longer holds: the
@@ -21,8 +30,9 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ._group_rules import and_join
+from ._journal_gtt_rows import GttState
 from ._reconcile_rules import Kind
-from ._types import AlertKind
+from ._types import AlertKind, Purpose
 
 if TYPE_CHECKING:
     from ._reconcile_rules import LegBooks
@@ -48,6 +58,50 @@ def alert_missing_stops(spec: Any, legs: Mapping[str, LegStart], journal: Any, a
             f"working stop at the broker (stop {order_id or 'not sent'}): "
             f"{missing_stop_words(leg, each.name)}",
         )
+
+
+def alert_unsettled_places(
+    spec: Any, legs: Mapping[str, LegStart], journal: Any, alerts: Any
+) -> None:
+    """An ERROR alert for each CNC or NRML leg that resumes holding units whose stop GTT's
+    place the journal shows under way (module docstring). Raises JournalError when the
+    journal cannot be read."""
+    under_way = [
+        gtt
+        for gtt in journal.open_gtts()
+        if gtt.purpose is Purpose.STOP
+        and gtt.state is GttState.REQUESTED
+        and gtt.trigger_id is None
+    ]
+    for each in spec.strategies:
+        if not each.stop_gtt:
+            continue
+        leg = legs[each.name]
+        units = _held_on_side(leg.journal_units, leg.broker_units)
+        where = (each.symbol, each.exchange, each.product)
+        places = [
+            gtt
+            for gtt in under_way
+            if gtt.strategy == each.name and (gtt.symbol, gtt.exchange, gtt.product) == where
+        ]
+        if units == 0 or not places:
+            continue
+        alerts.send(
+            AlertKind.ERROR,
+            f"{each.name}: {units} units of {each.symbol} {each.exchange} have no confirmed "
+            f"stop at the broker (stop GTT g{places[-1].seq}, its place under way when the "
+            "session stopped): the place is being settled by the GTT book, which places it "
+            "once if the broker does not hold it; the units are unprotected until it is "
+            "confirmed",
+        )
+
+
+def _held_on_side(journal_units: int, broker_units: int) -> int:
+    """The units of a leg of `journal_units` the account holds on its side, by
+    `broker_units` (none on the other side)."""
+    if journal_units * broker_units <= 0:
+        return 0
+    return min(abs(journal_units), abs(broker_units))
 
 
 def missing_stop_words(leg: LegStart, name: str) -> str:
@@ -95,4 +149,9 @@ def working_stop_words(saved: Saved | None, journal: Any, books: LegBooks) -> st
     )
 
 
-__all__ = ["alert_missing_stops", "missing_stop_words", "working_stop_words"]
+__all__ = [
+    "alert_missing_stops",
+    "alert_unsettled_places",
+    "missing_stop_words",
+    "working_stop_words",
+]

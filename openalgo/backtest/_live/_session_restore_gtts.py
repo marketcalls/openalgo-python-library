@@ -15,7 +15,10 @@ saved state still waits for (`settle`), by the kernel's state and the journal's 
 - Active, bound with the same terms: taken back. So is one the save holds Active that the
   kernel asked to modify or cancel since its restore (an order of the save the restart
   rejected, after which the kernel fits its stop again: the review of unit N5d, round 2):
-  the loop sends that request once, with the kernel's other commands.
+  the loop sends that request once, with the kernel's other commands. So is one the journal
+  shows triggered with no trigger ID: a place under way that a later day's start took as
+  gone, its leg flat at the broker (`_gtt_follow_unanswered`; the lead's ruling 9 of
+  2026-11-30), which the follower follows as gone.
 - ModifyPending, bound with the resting terms: its modify never reached the worker; taken
   back and modified now.
 - ModifyPending, bound with the modify's terms: modified before the crash; taken back
@@ -137,7 +140,9 @@ def settle(view: Mapping[str, Any], row: GttBinding | None) -> Settled:
     state = view["state"]
     if row is not None and row.state.terminal:
         return _ended(view, row)
-    bound = row is not None and row.trigger_id is not None and row.state in _BOUND
+    bound = row is not None and row.state in _BOUND
+    # A place under way a start took as gone has no trigger ID (`_gtt_follow_unanswered`).
+    bound = bound and (row.trigger_id is not None or row.state is GttState.TRIGGERED)
     if state == "Requested" and row is None:
         return Settled(Settle.PLACE)
     under_way = row is not None and row.state is GttState.REQUESTED and row.trigger_id is None

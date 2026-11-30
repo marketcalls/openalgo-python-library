@@ -7,7 +7,8 @@
   `GttBookSeen`). Each carried leg's stop GTT must rest in that read with the trigger and
   the units the session holds it at; one that does not is an ERROR alert naming it. The
   kernel's session has finished at its close and places nothing more, so `protect` is
-  asked and answers nothing: the alert says to place the stop by hand before the next open
+  asked and answers nothing: the alert says to place the stop by hand before the next open,
+  for no more units than the account held at the last read (`_stops_untold`)
   (nothing of this version places it after the close; a GTT that ended during the day was
   placed again by the kernel as the follower found it, every 10 s). A finding of the GTT
   follower about a carried leg's stop GTT that comes once the kernel's session has closed
@@ -62,6 +63,7 @@ from ._session_expiry import settles_today
 from ._session_trader import Trader
 from ._stops_gtt import PLACE_GTT_BY_HAND, RESTING, overnight, resting_gtts, stop_gtt, stop_gtts
 from ._stops_kernel import protect
+from ._stops_untold import place_by_hand
 from ._types import LOGGER_NAME, AlertKind, Purpose
 from ._venue_gtt_known import KernelGtt
 from .inbox import Books
@@ -275,12 +277,17 @@ class CarriedLegs:
         if closed:
             outcome = protect(trader)
             self._session.event("protect", strategy=trader.name, outcome=outcome)
-        advice = f": {PLACE_GTT_BY_HAND}"
-        if fired:
+        advice = place_by_hand(self._session.stops, trader, check_first=False)
+        if advice != PLACE_GTT_BY_HAND:
+            # The account held fewer units than the leg, or none (`_stops_untold`).
+            advice = f"; {advice}"
+        elif fired:
             advice = (
                 "; it may have fired: check the order book and the position first, then "
                 f"{PLACE_GTT_BY_HAND}"
             )
+        else:
+            advice = f": {PLACE_GTT_BY_HAND}"
         held = (
             f"{trader.name}: {trader.symbol} {trader.exchange} {trader.open_units():g} units "
             "carried overnight"

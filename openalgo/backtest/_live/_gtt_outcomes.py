@@ -24,7 +24,11 @@ fire on an earlier day was a DAY order that day's close ended, and a fire of tod
 have placed its child in today's order book, which the follower read for
 `_gtt_child.CHILD_SEARCH_S`; the leg is protected again (3.4), as a book of active GTTs
 only, which lists no triggered row, already has it. Moved by anything else, or with no
-reference, a MISMATCH. A read made while the session's own
+reference, a MISMATCH. But a leg's stop GTT that last rested on an earlier day, whose
+leg the read shows the account holding none of while today's order book holds no order of
+the leg, fired with its child missed whatever its units say against its reference, and
+with none (`_gtt_flat`, the lead's ruling 9 of 2026-11-30): its units at its limit, flagged
+`price_unverified`, the outcome's message saying why. A read made while the session's own
 fills on the leg had not settled, or whose units could not be read, decides nothing until
 the wait for a settled read is over (`_gtt_reads.BookRead.waited_out`): then it is a
 MISMATCH too.
@@ -43,6 +47,7 @@ from .._series import ist_time
 from ..calendar import default_calendar
 from ._gtt_book import GttRow
 from ._gtt_child import missed_price
+from ._gtt_flat import FLAT_NOTE
 from ._gtt_followed import Followed, outcome_of, went_modifying
 from ._gtt_types import MISSED_DAY, PRICE_UNVERIFIED, GttEvent
 from ._gtt_units import UNTOLD, LegUnits, References, UnitsSign, went
@@ -109,6 +114,7 @@ class GttOutcomes:
         terms: GttTerms,
         tradebook: Mapping[str, Any] | None,
         fired: GttRow | None = None,
+        why: str = "",
     ) -> None:
         """`followed`'s GTT fired on `terms` with its child missed: their units at the
         price of `tradebook`'s trades (the trade book's answer, None when not read), or at
@@ -118,7 +124,8 @@ class GttOutcomes:
         4.3); the journal notes it fired. The limit is the one the book's triggered row
         `fired` shows (None: no row read; the review of unit N5d, round 4), else that of
         `terms`, and then the outcome's message names the limit of other terms the broker
-        may have held when they differ (`_either_limit`)."""
+        may have held when they differ (`_either_limit`); `why`, when given, says first in
+        the message and the journal's note why it is taken as fired (`_gtt_flat`)."""
         gtt = followed.gtt
         price = missed_price(gtt, terms, tradebook, self.taken)
         flags: tuple[str, ...] = () if price is not None else (PRICE_UNVERIFIED,)
@@ -129,7 +136,9 @@ class GttOutcomes:
             price = fired.limit
         elif price is None:
             price, message = terms.limit_price, self._either_limit(followed, terms)
+        message = "; ".join(words for words in (why, message) if words)
         note = f"fired, its child missed: {terms.quantity} units at {price:.2f}"
+        note = f"{note}; {why}" if why else note
         self._journal.set_gtt_state(gtt.seq, GttState.FIRED, note=note)
         self._stop(gtt.seq)
         units = terms.quantity
@@ -158,13 +167,17 @@ class GttOutcomes:
         waited_out: bool,
         trades: Callable[[], Mapping[str, Any] | None],
         fired: GttRow | None = None,
+        flat: bool = False,
     ) -> None:
         """`followed`'s GTT is gone with no child found: `found` is what its leg's units
         say against its reference, `waited_out` whether the wait for the leg to settle is
-        over, `trades()` reads the trade book, and `fired` is the book's row of it when the
-        row says it fired (None for none; module docstring)."""
+        over, `trades()` reads the trade book, `fired` is the book's row of it when the
+        row says it fired (None for none), and `flat` whether the read shows its leg flat
+        on a later day with no order of the leg today (`_gtt_flat`; module docstring)."""
         if found.sign is UnitsSign.FIRED:
             self.missed(followed, found.terms or followed.gtt.terms, trades(), fired)
+        elif flat:
+            self.missed(followed, followed.gtt.terms, None, fired, why=FLAT_NOTE)
         elif found.sign is UnitsSign.UNCHANGED and fired is not None:
             if followed.rested_on_day_of(self._now()):
                 words = (

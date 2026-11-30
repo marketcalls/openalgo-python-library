@@ -12,15 +12,16 @@ Times are UTC nanoseconds, quantities signed whole units. Used by the worker's t
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from ._carry_start import CarriedReference
-from ._gtt_follow_unanswered import under_way
+from ._gtt_follow_unanswered import carried_place, under_way
 from ._gtt_followed import Followed
 from ._gtt_outcomes import GttOutcomes
 from ._gtt_reads import BookRead, GttReader, LegKey
 from ._gtt_units import Reference, References
 from ._journal_gtt_rows import GttBinding, GttState, GttTerms
+from ._types import Now
 from .inbox import Message
 from .journal import Journal
 
@@ -53,6 +54,8 @@ class FollowerIntake:
     _references: References
     _held: set[int]
     _unanswered: list[GttBinding]
+    _earlier: list[GttBinding]
+    _now: Now
     _asked: bool
     _next_read_ns: int
     _book_every_ns: int
@@ -61,7 +64,12 @@ class FollowerIntake:
         """Judge `read` (`_gtt_follow.GttFollower.observe`)."""
         raise NotImplementedError
 
-    def restore(self, carried: Sequence[CarriedReference] = (), day: dt.date | None = None) -> None:
+    def restore(
+        self,
+        carried: Sequence[CarriedReference] = (),
+        day: dt.date | None = None,
+        carried_seqs: Collection[int] = (),
+    ) -> None:
         """Follow every GTT of the journal the broker holds that has not ended, and read
         the book at the first step when there is any (20-positional-live 4.2 step 5). Its
         child is looked for from its last change in the journal (it was placed or modified
@@ -89,12 +97,23 @@ class FollowerIntake:
         hold for its GTT (`CarriedReference.also`: a cut under way when a session stopped
         without its close's record) has its GTT followed by both. A stop GTT of `day` whose
         place the journal shows under way (bound to no trigger ID) is judged by the first
-        read of the GTT book too, which is then read at once (`_gtt_follow_unanswered`)."""
+        read of the GTT book too, which is then read at once (`_gtt_follow_unanswered`), and
+        so is a stop GTT's place under way of an earlier day that a day-close record carries
+        (`carried_seqs`, the journal's GTTs those records bind: `carried_place`); one such a
+        read took as gone (TRIGGERED with no trigger ID) is followed as gone from now."""
         gtts = [gtt for gtt in self._journal.open_gtts() if not self._resolved(gtt, day)]
         for gtt in gtts:
             if gtt.trigger_id is not None:
                 self._followed[gtt.seq] = Followed(gtt, active_ns=self._last_change(gtt))
+            elif gtt.state is GttState.TRIGGERED:
+                # A place under way a start took as gone (`_gtt_follow_unanswered`): gone
+                # still, its child looked for again from its record on.
+                now = self._now()
+                self._followed[gtt.seq] = Followed(
+                    gtt, active_ns=gtt.recorded_ns, since_ns=now, next_ns=now
+                )
         self._unanswered = [gtt for gtt in gtts if under_way(gtt, day)]
+        self._earlier = [gtt for gtt in gtts if carried_place(gtt, day, carried_seqs)]
         for reference in carried:
             leg, read_ns = reference.leg, reference.read_ns
             self._references.take(leg, reference.units, reference.own, read_ns)
@@ -107,7 +126,7 @@ class FollowerIntake:
             for later in gtts:
                 if _leg_of(later) == leg and later.recorded_ns > read_ns:
                     self._references.pin(later.seq, leg)
-        self._asked = bool(self._followed or self._unanswered)
+        self._asked = bool(self._followed or self._unanswered or self._earlier)
 
     def _resolved(self, gtt: GttBinding, day: dt.date | None) -> bool:
         """Whether `gtt`, triggered in the journal with its child bound on `day`, is

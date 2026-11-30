@@ -13,7 +13,10 @@ step 11 once the plan's catch-up is done, for a strategy with nothing saved toda
 - **The GTTs** are taken back into the strategy's GTT map by the journal's GTT the record
   binds each to (`_carry_start.BINDINGS_KEY`): one still bound at the broker is followed
   as before; one whose place was under way at the close is settled by the order worker as
-  an unanswered place (`settle_place`, the lead's ruling N5a-5); one whose modify was
+  an unanswered place (`settle_place`, the lead's ruling N5a-5), but for one the start's
+  first read of the GTT book took as gone, its leg flat at the broker (`_gtt_flat`, the
+  lead's ruling 9 of 2026-11-30: TRIGGERED in the journal with no trigger ID), which is
+  taken back as bound to its journal GTT, so the follower's findings apply; one whose modify was
   under way (the journal's modifying) is settled by the order worker to the terms the
   kernel restored it on, by the GTT book before anything is sent (`_gtt_send`; the review
   of unit N5d, round 3); one the journal ended
@@ -87,7 +90,9 @@ def _take_back(session: Any, trader: Trader, gtt_id: int, row: GttBinding | None
     view = call(trader.engine.gtt, gtt_id)
     if gtts is None or view is None:
         return []
-    bound = row is not None and row.trigger_id is not None and row.state in _BOUND
+    bound = row is not None and row.state in _BOUND
+    # A place under way taken as gone by the start's read has no trigger ID (module docstring).
+    bound = bound and (row.trigger_id is not None or row.state is GttState.TRIGGERED)
     # One the start's read of the GTT book ended today: its finding, on its way to the
     # loop, applies it through the GTT map.
     ended_today = row is not None and ist_time(row.changed_ns).date() == session.parts.spec.day

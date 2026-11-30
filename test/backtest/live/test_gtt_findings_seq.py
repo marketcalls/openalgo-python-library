@@ -88,11 +88,23 @@ def test_a_finding_about_the_sessions_own_gtt_is_applied():
     assert (again["command"], again["gtt_id"]) == ("place_gtt", 2)
 
 
+class Stops:
+    """The part of the stops supervisor the carried legs' words use (`_stops_untold`): the
+    last read agreed with the engine, on an instrument no other strategy trades."""
+
+    def broker_units(self, trader: Any) -> int | None:
+        return None
+
+    def shared(self, trader: Any) -> bool:
+        return False
+
+
 class Session:
     """The part of a `_session_loop.Session` the carried legs use after the close."""
 
     def __init__(self, trader: Any) -> None:
         self.traders = [trader]
+        self.stops = Stops()
         self.alerts: list[tuple[AlertKind, str]] = []
         self.events: list[tuple[str, dict[str, Any]]] = []
 

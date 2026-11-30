@@ -3,7 +3,9 @@
 restart's lines and before the funds:
 
 - each continued leg: the day its record was written, its units and its stop GTT as the
-  stops supervisor knows it once the start phase is over (`continued_line`; a record
+  stops supervisor knows it once the start phase is over, in a start line's words (a stop
+  GTT that fired before the start named with its child, one the start found on other terms
+  never called confirmed: `_start_stop_words`) (`continued_line`; a record
   rebuilt after a session that stopped without its day-close record is named by that
   session, the next line saying how it was rebuilt: the review of unit N5d, round 3); a
   `positional_stops="rearm_daily"` leg's stop level and whether its day stop is placed yet,
@@ -32,7 +34,7 @@ from ._carry_start import Carried
 from ._preflight_carry import missed_days, other_ledger_lines
 from ._session_rearm import rearm_daily, stop_at_start
 from ._session_trader import Trader
-from ._stops_report import stop_words
+from ._start_stop_words import start_stop_words
 
 
 def carry_lines(session: Any) -> list[str]:
@@ -59,7 +61,9 @@ def continued_line(session: Any, trader: Trader, carried: Carried) -> str:
     """The line of a continued leg (module docstring)."""
     units = trader.open_units()
     stop = (
-        stop_at_start(session, trader) if rearm_daily(trader) else stop_words(session.stops, trader)
+        stop_at_start(session, trader)
+        if rearm_daily(trader)
+        else start_stop_words(session.stops, trader)
     )
     held = f"{units:g} {trader.symbol} {trader.exchange}, {stop}" if units else "flat now"
     rebuilt = REBUILT_KEY in carried.record.carried

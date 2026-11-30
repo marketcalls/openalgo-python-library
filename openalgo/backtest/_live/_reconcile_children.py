@@ -15,7 +15,13 @@ kernel then makes of what the child left waits for a read and passes the exit gu
 (`_session_fills`), so nothing is sent for units the account does not hold; the comparisons
 that follow lock the strategy's entries as a mismatch, as for any sale by hand. One ERROR
 alert names the child, its units, the broker's and what to check. A read whose leg cannot be
-read decides nothing, and a child whose cancel is under way is left to it. A child the
+read decides nothing, and a child whose cancel is under way is left to it. Nor does a read
+the comparison would not trust for the leg (the review of unit N5d, round 7, finding 5):
+one whose trade book shows a fill of an order of the leg beyond what the kernel has applied
+(a stop GTT that fired at once, its child filled before the session heard of it: the
+position book shows its sale, and the child has nothing left at the broker), or one begun
+within `_own_fills.POSITION_BOOK_LAG_S` after an own fill on the leg was heard (its
+position book may predate that fill); the next read judges it. A child the
 kernel cancels itself because the leg is flat in the engine (the reconciler adopted a sale
 by hand a restart found, before the child was followed) is named by `_session_fills`.
 
@@ -27,8 +33,10 @@ from __future__ import annotations
 from typing import Any
 
 from .._engine import call
+from .._layout import NANOS_PER_SECOND
 from ._broker_units import strategy_units
-from ._reconcile_rules import leg_books
+from ._own_fills import POSITION_BOOK_LAG_S
+from ._reconcile_rules import LegBooks, leg_books
 from ._session_trader import Trader
 from ._types import AlertKind, Purpose
 from .inbox import Books
@@ -59,6 +67,13 @@ def children_beyond(trader: Trader, broker_units: int) -> list[tuple[int, str, i
     return found
 
 
+def unapplied(trader: Trader, books: LegBooks) -> bool:
+    """Whether `books`' trade book shows an order of `trader`'s leg bound in its venue map
+    filled beyond what the kernel has applied (module docstring)."""
+    bound = trader.venue.bound().items()
+    return any(books.fills(order_id)[0] > trader.venue.filled(order) for order_id, order in bound)
+
+
 class ChildCheck:
     """The check of one session's reads (module docstring); `session` is the
     `_session_loop.Session`."""
@@ -81,10 +96,17 @@ class ChildCheck:
             holdings=message.holdings,
         )
         units = strategy_units(trader.product, round(trader.open_units()), books.units)
-        if units is None:
+        if units is None or unapplied(trader, books) or self._fill_within_lag(trader, message):
             return
         for kernel_order, order_id, left in children_beyond(trader, units):
             self._cancel(trader, kernel_order, order_id, (left, units))
+
+    def _fill_within_lag(self, trader: Trader, message: Books) -> bool:
+        """Whether an own fill on `trader`'s leg was heard within the position book's lag
+        before `message`'s read began (module docstring)."""
+        heard = [fill.at_ns for fill in self._session.fills if fill.strategy == trader.name]
+        lag_ns = round(POSITION_BOOK_LAG_S * NANOS_PER_SECOND)
+        return bool(heard) and max(heard) > message.started_ns - lag_ns
 
     def _cancel(
         self, trader: Trader, kernel_order: int, order_id: str, units: tuple[int, int]
@@ -111,4 +133,4 @@ class ChildCheck:
         )
 
 
-__all__ = ["ChildCheck", "children_beyond"]
+__all__ = ["ChildCheck", "children_beyond", "unapplied"]

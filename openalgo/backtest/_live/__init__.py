@@ -57,8 +57,9 @@ broker holds followed, what it takes in `_gtt_follow_intake`, a stop GTT place a
 caught under way judged at a restart's first read `_gtt_follow_unanswered`, each one's record
 `_gtt_followed`, a fired GTT's child found, `_gtt_child`, each finding posted,
 `_gtt_outcomes`), on `_gtt_calls` and `_gtt_reads`; a GTT's leg's units are
-judged against its reference by `_gtt_units` (the session's own fills on a leg, settled or
-not, are the order path's `_own_fills`); their values
+judged against its reference by `_gtt_units` (a leg's stop GTT whose leg the account holds
+none of on a later day is closed as fired by `_gtt_flat`; the session's own fills on a leg,
+settled or not, are the order path's `_own_fills`); their values
 are `_gtt_types` and the book's rows `_gtt_book`; `_gtt_flight` holds a leg in flight for
 the reconciler while its GTT's fate is open. The loop's GTT parts (20-positional-live 2,
 3; unit N3b) are `_venue_gtts` (each strategy's GTT map: the kernel's GTT commands as GTT
@@ -79,8 +80,10 @@ of the day is
 from earlier days (20-positional-live 4; unit N5a) is read by `_carry_open` (with
 `_carry_start`'s values) before the preflight, judged against the broker's books by
 `_restart_carried`, restored into the kernel by `_carry_restore`, named in the banner by
-`_carry_lines` and at the close by `_carry_close`; the alert of a resumed leg without its
-stop is `_restart_stops`. What a session of an earlier day that stopped without its record
+`_carry_lines` (a start line's stop words: `_start_stop_words`) and at the close by
+`_carry_close`; the alert of a resumed leg without its stop is `_restart_stops`, and what a
+leg whose stop GTT is not confirmed asks of the operator by the account's units
+`_stops_untold`. What a session of an earlier day that stopped without its record
 holds is judged by `_carry_unrecorded` against the books `_carry_books` reads (whether a
 stop GTT of it may have fired: `_carry_fired`), and rebuilt from its last save and the
 journal's updates as that day's record by `_carry_rebuild` (its GTTs:
