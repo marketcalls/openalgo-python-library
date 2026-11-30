@@ -41,10 +41,15 @@ from openalgo.backtest.reference import ReferenceDataWarning, default_tables
 from openalgo.backtest.reference._rows import RefRow
 from openalgo.backtest.reference._store import BACKTEST, LIVE, RowStore, run_advice, run_wording
 
-#: The advice a backtest run gives, written out.
+#: The advice a backtest run gives, written out: the keywords of the Instrument, and the
+#: settlement of a stock future or option, as bt.live's refusal of one names them (the
+#: lead's ruling N5f-2).
 RUN_ADVICE = (
-    "Pass the instrument to the run with instrument=Instrument(...) (Instrument from "
-    "openalgo.backtest.reference) with the figure you have confirmed."
+    "Pass the instrument to the run with instrument=Instrument(symbol=..., exchange=..., "
+    "kind=..., underlying=..., expiry=..., lot_size=..., tick_size=...) (Instrument from "
+    'openalgo.backtest.reference), and settlement="physical" for a stock future or option: '
+    "a stock future or option settles by delivery, so the engine exits it at the square-off "
+    "of its last trading day."
 )
 #: The advice a live run gives, written out: bt.live takes no instrument= and no calendar=.
 LIVE_ADVICE = (
@@ -82,6 +87,36 @@ def test_a_backtest_run_gives_only_advice_a_run_can_follow():
         "Whether SBIN on NFO is an index, a stock or an ETF is not known on 2026-10-15: no "
         f"'underlyings' row covers it. {RUN_ADVICE}"
     )
+
+
+@pytest.mark.parametrize("symbol", ["SBIN24NOV26FUT", "SBIN24NOV26600CE"], ids=["future", "option"])
+def test_a_backtest_of_a_named_stock_derivative_names_the_keywords_and_its_settlement(symbol):
+    # The lead's ruling N5f-2: passed as advised, a stock future or option is exited at the
+    # square-off of its last trading day, not settled in cash at expiry.
+    days = pd.date_range("2026-10-01", periods=40, freq="B", tz="Asia/Kolkata")
+    bars = pd.DataFrame(
+        {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0, "volume": 1000}, index=days
+    )
+    named = type("Named", (StockOption,), {"symbol": symbol})
+
+    with pytest.raises(ReferenceDataError) as refused:
+        bt.backtest(named, data=bars, capital=100000, start="2026-10-15", end="2026-11-20")
+
+    words = str(refused.value)
+    assert words.endswith(RUN_ADVICE)
+    assert "figure" not in words
+
+
+def test_bt_lives_refusal_of_a_stock_derivative_names_the_same_keywords_and_settlement():
+    # One wording for the run's advice and bt.live's refusal (the lead's ruling N5f-2).
+    from openalgo.backtest._live._plan_stock import STOCK_DERIVATIVES_NOT_LIVE
+
+    assert (
+        "instrument=Instrument(symbol=..., exchange=..., kind=..., underlying=..., expiry=..., "
+        'lot_size=..., tick_size=..., settlement="physical") (Instrument from '
+        "openalgo.backtest.reference); a stock future or option settles by delivery, so the "
+        "engine exits it at the square-off of its last trading day"
+    ) in STOCK_DERIVATIVES_NOT_LIVE
 
 
 class NiftyFutures(bt.Strategy):

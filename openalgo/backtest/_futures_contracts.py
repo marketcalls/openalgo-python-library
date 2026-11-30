@@ -23,6 +23,7 @@ from ._instruments import given_instruments
 from ._messages import unsupported
 from .errors import ConfigError, ReferenceDataError
 from .reference import Instrument, SymbolError, format_symbol, parse_symbol
+from .reference._run_words import PHYSICAL_SETTLEMENT
 
 # Calendar days past the run's end for which the reference tables are asked for
 # contracts: a monthly contract expires within about five weeks of any date, and the
@@ -89,14 +90,14 @@ def _no_expiry_rule(name: str, exchange: str) -> str:
     # On NFO and BFO the tables have an expiry rule for every index, so this underlying
     # is a stock, whose futures settle by delivery (`settlement.csv`).
     stock = exchange in STOCK_FUTURE_EXCHANGES
-    settlement = ', settlement="physical"' if stock else ""
+    settlement = f", {PHYSICAL_SETTLEMENT}" if stock else ""
     example = (
         f'bt.backtest(Strategy, ..., instrument={{"{symbol}": Instrument(symbol="{symbol}", '
         f'exchange="{exchange}", kind="future", underlying="{name}", expiry={expiry}, '
         f"lot_size=..., tick_size=...{settlement}), ...}})"
     )
     why = (
-        ': a stock future settles by delivery, and settlement="physical" has the engine exit '
+        f": a stock future settles by delivery, and {PHYSICAL_SETTLEMENT} has the engine exit "
         "it at the square-off of its last trading day instead of settling it in cash at expiry"
         if stock
         else ""

@@ -44,10 +44,26 @@ SYMBOLS_ROW_STATES = "so a 'symbols' row must state"
 
 # ---- what each run says in its place --------------------------------------------------------
 
+#: The keywords of an Instrument a run is given with instrument=, as the run's advice
+#: (`RUN_ADVICE`) names them, and where Instrument is imported from. bt.live's refusal of
+#: a stock future or option (`_live._plan_stock`) says the same words, with
+#: `PHYSICAL_SETTLEMENT` and `DELIVERY_EXIT`; test_reference_run_advice pins that.
+INSTRUMENT_KEYWORDS = (
+    "symbol=..., exchange=..., kind=..., underlying=..., expiry=..., lot_size=..., tick_size=..."
+)
+INSTRUMENT_FROM = "(Instrument from openalgo.backtest.reference)"
+#: The keyword a stock future or option adds, and why: without it the contract is settled
+#: in cash at expiry.
+PHYSICAL_SETTLEMENT = 'settlement="physical"'
+DELIVERY_EXIT = (
+    "a stock future or option settles by delivery, so the engine exits it at the square-off "
+    "of its last trading day"
+)
 #: What a `bt.backtest` run says in place of `HOW_TO_SUPPLY`: pass the instrument itself.
 RUN_ADVICE = (
-    "Pass the instrument to the run with instrument=Instrument(...) (Instrument from "
-    "openalgo.backtest.reference) with the figure you have confirmed."
+    f"Pass the instrument to the run with instrument=Instrument({INSTRUMENT_KEYWORDS}) "
+    f"{INSTRUMENT_FROM}, and {PHYSICAL_SETTLEMENT} for a stock future or option: "
+    f"{DELIVERY_EXIT}."
 )
 #: What a `bt.live` run says in its place: it takes no instrument= and no calendar=
 #: (`_live._plan_args.NOT_LIVE`), so a newer openalgo is the only source it reads.
@@ -108,11 +124,15 @@ RUN_WORDS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
 
 __all__ = [
     "BACKTEST",
+    "DELIVERY_EXIT",
     "HOLIDAY_LIST_ADVICE",
     "HOW_TO_SUPPLY",
+    "INSTRUMENT_FROM",
+    "INSTRUMENT_KEYWORDS",
     "LIVE",
     "LIVE_ADVICE",
     "PAST_AS_OF_ADVICE",
+    "PHYSICAL_SETTLEMENT",
     "RUN_ADVICE",
     "RUN_WORDS",
     "SNAPSHOT_SHARE",
