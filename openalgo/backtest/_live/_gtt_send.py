@@ -238,24 +238,31 @@ class GttSender(Confirmations):
         journal shows gone or fired with that modify under way when it went (a restart's
         settle of the modify the crash caught, `went_modifying`) may have reached the broker
         first: the follower judges the GTT by its terms too (`GttFollower.may_hold`; the
-        review of unit N5d, round 4)."""
+        review of unit N5d, round 4), and the modify's answer goes to the loop after the
+        follower's finding about the GTT while it resolves one fired or gone
+        (`answer_when_resolved`; round 5), so the kernel follows the child on the terms it
+        fired on."""
         gtt = None if request.seq is None else self._journal.gtt(request.seq)
         held = gtt is not None and gtt.trigger_id is not None and not gtt.state.terminal
         if held and gtt is not None and gtt.state is not GttState.TRIGGERED:
             return gtt
         state = "not in the journal" if gtt is None else gtt.state.value
         fired = gtt is not None and gtt.state in (GttState.TRIGGERED, GttState.FIRED)
+        words = f"GTT {request.seq} is {state}: there is nothing to change"
         if request.action is GttAction.MODIFY:
+            kind = GttAnswerKind.MODIFY_REFUSED
             states = [] if gtt is None else self._journal.gtt_states(gtt.seq)
             if gtt is not None and went_modifying([state for state, _, _ in states]):
                 # A restart's settle of the modify the crash caught under way, which may
-                # have reached the broker before the GTT fired: it may hold either terms.
+                # have reached the broker before the GTT fired: it may hold either terms,
+                # and the follower's finding goes to the loop before this answer.
                 self._follower.may_hold(gtt.seq, request.terms)
-            kind = GttAnswerKind.MODIFY_REFUSED
+                refused = GttNews(GttAnswer(request, kind, request.seq, message=words))
+                if self._follower.answer_when_resolved(gtt.seq, refused):
+                    return None
         else:
             ended = gtt is not None and gtt.state.terminal
             kind = GttAnswerKind.CANCELLED if ended and not fired else GttAnswerKind.CANCEL_REFUSED
-        words = f"GTT {request.seq} is {state}: there is nothing to change"
         self._answer(request, kind, seq=request.seq, message=words)
         return None
 

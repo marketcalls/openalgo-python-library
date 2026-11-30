@@ -97,6 +97,18 @@ def child_candidates(
     return Candidates(tuple(sure), tuple(unsure))
 
 
+def child_units(rows: Sequence[Mapping[str, Any]], order_id: str) -> int:
+    """The units of order `order_id` in `rows` (the order book's), the child of a GTT
+    found there: the units of the terms the GTT fired on; 0 when no row of it can be read."""
+    for row in rows:
+        if str(row.get("orderid") or "") == order_id:
+            try:
+                return units(row, "quantity", order_id)
+            except LiveError:
+                return 0
+    return 0
+
+
 def missed_price(
     gtt: GttBinding,
     terms: GttTerms,
@@ -135,5 +147,6 @@ __all__ = [
     "CHILD_SEARCH_S",
     "Candidates",
     "child_candidates",
+    "child_units",
     "missed_price",
 ]

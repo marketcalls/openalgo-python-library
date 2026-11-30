@@ -9,10 +9,14 @@ and judged as any GTT that fired while no session ran (`_restart_fired`). For on
 its shape shows, as on a book of active GTTs only, the worker posts the one order of its
 child's shape placed since its record (`PlaceFired`): that order may be its child, or an
 order of the user's of that shape, a sale by hand among them. The start takes it as the
-child (`fired_places`) only when the leg moved by exactly the GTT's units on its side, the
-broker's units as the books show them (for CNC with the user's own units beside the
-strategy's, which make the move other than the GTT's) against the journal position, for a
-strategy alone on its instrument: the order is then the session's own, the move resumes the
+child (`fired_places`) only when the leg moved on the GTT's side by exactly the units that
+order filled by the start's books (`_restart_fired.child_fills`; at most the GTT's units,
+and some: a child cancelled or still working with nothing filled explains no fall, the
+review of unit N5d, round 5, finding 1; the GTT's units when the books do not show the
+order at all), the broker's units as the books show them (for CNC
+with the user's own units beside the strategy's, which make the move other than the
+child's) against the journal position, for a strategy alone on its instrument: the order is
+then the session's own, the move resumes the
 leg, and the restart settles the GTT fired with that child (`_session_restore_gtts`), whose
 fills the order path follows as the leg's exit or the entry's fill; the journal binds the
 child and ends the GTT fired when the kernel follows it (`Journal.fire_unanswered`), so a
@@ -31,6 +35,8 @@ from typing import Any
 
 from ._gtt_follow_unanswered import under_way
 from ._gtt_types import PlaceFired
+from ._reconcile_rules import LegBooks
+from ._restart_fired import child_fills
 from ._session_restore_gtts import journal_rows
 from .inbox import Envelope
 
@@ -53,12 +59,14 @@ def fired_places(
     name: str,
     deferred: Iterable[Envelope],
     figures: tuple[int, int],
+    books: LegBooks,
 ) -> tuple[FiredPlace, ...]:
     """The GTT places of strategy `name`'s save of trading `day` (`saved`, a
     `_session_saved.Saved`), read through `journal`, that the start found fired (module
     docstring): those the order worker posted among `deferred`, when the leg's `figures`
     (its journal position, the broker's units as the books show them) differ by exactly the
-    GTT's move. Raises JournalError when the journal cannot be read."""
+    move of what the posted order filled in its leg's `books`. Raises JournalError when the
+    journal cannot be read."""
     posted = {
         envelope.message.seq: envelope.message.order_id
         for envelope in deferred
@@ -72,9 +80,10 @@ def fired_places(
         order_id = posted.get(row.seq)
         if order_id is None or not under_way(row, day):
             continue
-        units = row.terms.quantity
+        known = child_fills(books, order_id)
+        units = row.terms.quantity if known is None else min(row.terms.quantity, known)
         move = units if row.terms.side == "BUY" else -units
-        if broker_units - journal_units == move:
+        if units and broker_units - journal_units == move:
             found.append(FiredPlace(row.seq, order_id, move))
     return tuple(found)
 

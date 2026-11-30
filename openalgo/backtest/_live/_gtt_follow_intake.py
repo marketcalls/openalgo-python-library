@@ -17,9 +17,11 @@ from collections.abc import Sequence
 from ._carry_start import CarriedReference
 from ._gtt_follow_unanswered import under_way
 from ._gtt_followed import Followed
+from ._gtt_outcomes import GttOutcomes
 from ._gtt_reads import BookRead, GttReader, LegKey
 from ._gtt_units import Reference, References
 from ._journal_gtt_rows import GttBinding, GttState, GttTerms
+from .inbox import Message
 from .journal import Journal
 
 #: The journal's note of a fired GTT whose child was bound before the session stopped and
@@ -47,6 +49,7 @@ class FollowerIntake:
     _reader: GttReader
     _journal: Journal
     _followed: dict[int, Followed]
+    _outcomes: GttOutcomes
     _references: References
     _held: set[int]
     _unanswered: list[GttBinding]
@@ -206,6 +209,19 @@ class FollowerIntake:
         followed = self._followed.get(seq)
         if followed is not None:
             followed.also = terms
+
+    def answer_when_resolved(self, seq: int, answer: Message) -> bool:
+        """Post `answer`, the answer to a modify of GTT `seq` that may have reached the
+        broker before the GTT fired or went (`_gtt_send`), right after the follower posts
+        what it found of the GTT: the loop takes the finding first, so the kernel follows
+        the child on the terms it fired on, the modify's or the old (the review of unit
+        N5d, round 5, finding 3). False when the follower does not follow the GTT as fired
+        or gone: the caller posts the answer now."""
+        followed = self._followed.get(seq)
+        if followed is None or followed.since_ns is None:
+            return False
+        self._outcomes.after(seq, answer)
+        return True
 
     def forget(self, seq: int) -> None:
         """Stop following GTT `seq` (its cancel was confirmed, or its place was not

@@ -47,20 +47,20 @@ ruling N3b-0 (a): `Followed.also`), and so is one whose modify a restart hands w
 journal shows it went from the book with that modify under way (`_gtt_send`). None by
 then: the GTT book is read once more (still resting: RESTING), then the leg's units read
 with it against the GTT's reference say (`_gtt_units.judge`) whether it fired with the
-child missed (CHILD_MISSED, priced from the trade book or at the limit of the terms it
-fired on, flagged: the limit the book's triggered row shows when it is readable, the
-review of unit N5d, round 4), ended outside the session
-(ENDED_OUTSIDE; never for a row that says triggered: MISMATCH), or cannot be told
-(MISMATCH). A GTT with no reference (no settled read of its leg made by this process when
-it could not have fired) is a MISMATCH. A read made while the session's own fills on the
-leg had not settled, or whose units could not be read, judges nothing: the book is read
-again every `CHILD_READ_EVERY_S` until a read is settled (the newest own fill on the leg
-is `_own_fills.POSITION_BOOK_LAG_S` old and no own order works on it), for at most
-`_gtt_reads.UNITS_WAIT_S` after the later of when the GTT went and that newest fill (a
-fill that comes during the wait moves the bound with it); still not settled then (an own
-order still working on the leg, own fills coming one after another, or books that cannot
-be read), it is a MISMATCH. The journal keeps a fired GTT TRIGGERED until the session
-binds its child (`bind_child`), so a restart before that looks for the child again.
+child missed (CHILD_MISSED, priced from the trade book or at the limit of the terms it fired
+on, flagged: the limit the book's triggered row shows when it is readable, the review of
+unit N5d, round 4), ended outside the session (ENDED_OUTSIDE; for a row that says triggered
+only when the GTT last rested on an earlier day: `_gtt_outcomes.gone`), or cannot be told
+(MISMATCH). A GTT with no reference (no settled read of its leg made by this process when it
+could not have fired) is a MISMATCH. A read made while the session's own fills on the leg
+had not settled, or whose units could not be read, judges nothing: the book is read again
+every `CHILD_READ_EVERY_S` until a read is settled (the newest own fill on the leg is
+`_own_fills.POSITION_BOOK_LAG_S` old and no own order works on it), for at most
+`_gtt_reads.UNITS_WAIT_S` after the later of when the GTT went and that newest fill (a fill
+that comes during the wait moves the bound with it); still not settled then (an own order
+still working on the leg, own fills coming one after another, or books that cannot be read),
+it is a MISMATCH. The journal keeps a fired GTT TRIGGERED until the session binds its child
+(`bind_child`), so a restart before that looks for the child again.
 
 Times are UTC nanoseconds, prices rupees, quantities signed whole units. Used by the
 worker's thread only.
@@ -74,9 +74,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from .._layout import NANOS_PER_SECOND
-from .._series import ist_time
 from ._gtt_book import GttRow, Seen
-from ._gtt_child import CHILD_READ_EVERY_S, CHILD_SEARCH_S, child_candidates
+from ._gtt_child import CHILD_READ_EVERY_S, CHILD_SEARCH_S, child_candidates, child_units
 from ._gtt_follow_intake import FollowerIntake
 from ._gtt_follow_unanswered import UnansweredPlaces
 from ._gtt_followed import ENDINGS, Followed, other_terms, unknown_status
@@ -266,17 +265,10 @@ class GttFollower(FollowerIntake, UnansweredPlaces):
         named = None if row is None else row.child_order_id
         # A child the row names is today's order only when the GTT rested today: one that
         # fired on an earlier day is looked for in today's order book (module docstring).
-        followed.child = named if self._rested_today(followed, at_ns) else None
+        followed.child = named if followed.rested_on_day_of(at_ns) else None
         self._outcomes.post(followed, GttEvent.IN_FLIGHT, message=note)
-        if followed.child is not None:
-            self._outcomes.triggered(followed, followed.child)
-
-    @staticmethod
-    def _rested_today(followed: Followed, at_ns: int) -> bool:
-        """Whether `followed`'s last read that showed it resting was on the IST day of
-        `at_ns`."""
-        rested = followed.active_ns
-        return rested is not None and ist_time(rested).date() == ist_time(at_ns).date()
+        if followed.child is not None and row is not None:
+            self._outcomes.triggered(followed, followed.child, row.quantity)
 
     # ----- the child --------------------------------------------------------------------
 
@@ -288,7 +280,7 @@ class GttFollower(FollowerIntake, UnansweredPlaces):
             followed.gtt, rows, since_ns=followed.active_ns, taken=self.taken, also=followed.also
         )
         if found.child is not None:
-            self._outcomes.triggered(followed, found.child)
+            self._outcomes.triggered(followed, found.child, child_units(rows, found.child))
         elif found.every:
             words = f"orders {', '.join(found.every)} could each be its child"
             self._outcomes.unresolved(followed, words, found.every)

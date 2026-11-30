@@ -34,10 +34,16 @@ day's start, its trades not in the trade book the session reads, so nothing expl
 fall), the price then rising `RISE_AFTER_SALE` points from a minute after the start, which
 trails a stop, moves it to breakeven and reaches a target: none of them may send a GTT or
 an order for units the account no longer holds. A crash point at a GTT's place or modify
-(`FIRE_POINTS`) is continued too with the price fallen `FALL_WHILE_DOWN` points from the
+(`FIRE_POINTS`), and one after a GTT modify reached the broker up to the place of the exit
+that waited for it (`fire_points`: a partial exit's cut, the review of unit N5d, round 5,
+finding 3), is continued too with the price fallen `FALL_WHILE_DOWN` points from the
 crash on, through the leg's stop, so a stop GTT the call left at the broker fires and its
 child fills while no session runs (`continue_fired_same_day`, `continue_fired_next_day`;
-the review of unit N5d, round 4, finding 1).
+the review of unit N5d, round 4, finding 1), and the same day with the price gapped through
+the stop's trigger and its child's limit (`GAP_WHILE_DOWN`), so the GTT fires and its child
+rests unfilled, which the trader cancels before selling the leg by hand
+(`continue_cancelled_child_sold`; the review of unit N5d, round 5, finding 1): no exit may
+follow the cancelled child for units the account no longer holds.
 
 **The invariants** (`check`), over the fake's books and the continuation's outcome:
 never two stop GTTs of one leg active at once; never a GTT placed or modified for more
@@ -174,11 +180,19 @@ SAME_DAY_RUN_S, NEXT_DAY_RUN_S, RESTART_AFTER_S = 240, 360, 30
 #: continuation (`continue_fired_same_day`): through every stop of the scenarios, 3 points
 #: below the entry, or a trail's 3 points below the 4-point rise.
 FALL_WHILE_DOWN = 4.0
+#: How far the price gaps below each leg's base (points, by leg name) from the crash on in
+#: the cancelled child's continuation: through every stop of the scenarios and its child's
+#: limit (1 percent beyond its trigger, on the tick), so a stop GTT at the broker fires and
+#: its child rests unfilled.
+GAP_WHILE_DOWN = {"Cnc": 9.0, "Nrml": 5.0}
 #: The crash points a fire's continuations follow too (module docstring): the calls that
 #: place or modify a GTT, before they reach the fake and after it acted.
 FIRE_POINTS = frozenset(
     f"{when} {call}" for when in ("before", "after") for call in ("placegttorder", "modifygttorder")
 )
+#: The crash point after which a GTT modify reached the broker, and the one before the
+#: place of the exit that waited for it (`fire_points`).
+MODIFY_REACHED, EXIT_PLACE = "after modifygttorder", "before placeorder"
 #: After a crash, when a sale by hand is made (seconds; before the restart), and how far the
 #: price rises (points) a minute after the continuation starts (module docstring).
 SOLD_AFTER_S, RISE_AFTER_SALE, RISE_AFTER_S = 10, 4.0, 60
@@ -275,6 +289,20 @@ SCENARIOS = (
 )
 #: The scenarios of the CNC leg only (module docstring).
 CNC_ONLY = frozenset({"daily", "rearm"})
+
+
+def fire_points(events: Sequence[str]) -> frozenset[int]:
+    """The crash points (their place in `events`, the recorded order) a fire's
+    continuations follow (module docstring): each in `FIRE_POINTS`, and each after a GTT
+    modify reached the broker (`MODIFY_REACHED`) up to the place of the exit that waited
+    for it (`EXIT_PLACE`, the first after it), when one comes."""
+    points = {index for index, event in enumerate(events) if event in FIRE_POINTS}
+    for start, event in enumerate(events):
+        if event != MODIFY_REACHED or EXIT_PLACE not in events[start:]:
+            continue
+        end = events.index(EXIT_PLACE, start)
+        points |= set(range(start, end + 1))
+    return frozenset(points)
 
 
 def strategy_of(scenario: Scenario, leg: Leg) -> type[bt.Strategy]:
@@ -379,7 +407,7 @@ class GttCalls:
                         (
                             str(payload.get("action")),
                             int(payload.get("quantity", 0)),
-                            _held(venue, self.leg),
+                            units_held(venue, self.leg),
                         )
                     )
                     self.limits.append(float(payload.get("price", 0.0)))
@@ -388,7 +416,7 @@ class GttCalls:
             monkeypatch.setitem(rest_module.ROUTES, endpoint, spied)
 
 
-def _held(venue: Any, leg: Leg) -> int:
+def units_held(venue: Any, leg: Leg) -> int:
     """The leg's units at the fake's selected book: its holdings and position for CNC."""
     book = venue.book
     held = book.positions.net(leg.symbol, leg.exchange)
@@ -530,14 +558,22 @@ def crashed_at(
     return sweep, patch
 
 
-def continue_same_day(sweep: Sweep, *, sold_by_hand: bool = False) -> Any:
+def continue_same_day(
+    sweep: Sweep,
+    *,
+    sold_by_hand: bool = False,
+    before_sale: Callable[[Sweep], None] | None = None,
+) -> Any:
     """The same day's restart, `RESTART_AFTER_S` after the crash, run for `SAME_DAY_RUN_S`,
-    the leg `sold_by_hand` first when asked (module docstring). Returns its outcome, or the
-    error that refused it."""
+    the leg `sold_by_hand` first when asked (module docstring), `before_sale` run at the
+    broker just before the sale when given. Returns its outcome, or the error that refused
+    it."""
     world = sweep.world
     sweep.points.active = False
     if sold_by_hand:
         world.script.sleep(SOLD_AFTER_S)
+        if before_sale is not None:
+            before_sale(sweep)
         sell_by_hand(sweep)
         world.script.sleep(RESTART_AFTER_S - SOLD_AFTER_S)
     else:
@@ -574,6 +610,24 @@ def continue_fired_next_day(sweep: Sweep) -> Any:
     return continue_next_day(sweep)
 
 
+def continue_cancelled_child_sold(sweep: Sweep) -> Any:
+    """`continue_same_day` with the price gapped `GAP_WHILE_DOWN` points from the crash on,
+    so a stop GTT at the broker fires and its child rests unfilled; the trader cancels
+    every order of the strategy working at the broker (that child), then sells the leg by
+    hand (module docstring)."""
+    fall_while_down(sweep, GAP_WHILE_DOWN[sweep.leg.name])
+    return continue_same_day(sweep, sold_by_hand=True, before_sale=cancel_working)
+
+
+def cancel_working(sweep: Sweep) -> None:
+    """Cancel every order of the sweep's strategy working at the fake's book."""
+    fake, name = sweep.world.fake, sweep.strategy.__name__
+    client = fake.client()
+    for order in fake.orders(fake.mode):
+        if order.strategy == name and order.status in ("open", "trigger pending"):
+            client.cancelorder(order_id=order.order_id, strategy=order.strategy)
+
+
 def continue_sold_by_hand(sweep: Sweep) -> Any:
     """`continue_same_day` with the leg sold by hand while no session runs."""
     return continue_same_day(sweep, sold_by_hand=True)
@@ -591,7 +645,7 @@ def sell_by_hand(sweep: Sweep) -> None:
     after the continuation's start (module docstring)."""
     world, leg = sweep.world, sweep.leg
     sweep.sold_by_hand = True
-    held = _held(world.fake._venue, leg)
+    held = units_held(world.fake._venue, leg)
     if held > 0:
         answer = world.fake.client().placeorder(
             strategy="manual",
@@ -692,7 +746,7 @@ def check(
     broken += _exits_explained(sweep, outcome)
     broken += _locks_and_units(sweep, outcome, alerted)
     broken += _followed(sweep)
-    held = _held(sweep.world.fake._venue, sweep.leg)
+    held = units_held(sweep.world.fake._venue, sweep.leg)
     broken += one_stop_for_the_units(sweep, held)
     broken += unprotected_counted(sweep, outcome, held)
     lines = sweep.world.lines[sweep.lines_from :]
@@ -827,7 +881,7 @@ def _locks_and_units(sweep: Sweep, outcome: Any, alerted: list[str]) -> list[str
     name = sweep.strategy.__name__
     locked = {lock.reason for lock in outcome.locks if lock.strategy == name} & CANNOT_TELL
     engine = sum(round(p.units) for p in outcome.open_positions if p.strategy == name)
-    broker = _held(sweep.world.fake._venue, sweep.leg)
+    broker = units_held(sweep.world.fake._venue, sweep.leg)
     told = [text for text in alerted if text.startswith(LOCK_ALERTS)]
     if locked and not any(name in text for text in told):
         return [f"entries locked ({sorted(locked)}) with no alert naming {name}"]
@@ -929,6 +983,7 @@ __all__ = [
     "SCENARIOS",
     "FALL_WHILE_DOWN",
     "FIRE_POINTS",
+    "GAP_WHILE_DOWN",
     "VENUE_CALLS",
     "CrashPoints",
     "GttCalls",
@@ -937,7 +992,9 @@ __all__ = [
     "Sweep",
     "alerted",
     "build",
+    "cancel_working",
     "check",
+    "continue_cancelled_child_sold",
     "continue_fired_next_day",
     "continue_fired_same_day",
     "continue_next_day",
@@ -946,7 +1003,9 @@ __all__ = [
     "continue_sold_by_hand",
     "crashed_at",
     "fall_while_down",
+    "fire_points",
     "run_first",
     "sell_by_hand",
     "strategy_of",
+    "units_held",
 ]

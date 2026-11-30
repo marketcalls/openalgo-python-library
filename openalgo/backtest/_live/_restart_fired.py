@@ -8,7 +8,13 @@ of the GTT book (made by the order worker's GTT follower during the start's book
 findings posted with them: `_restart_reads.StartBooks.deferred`) shows each GTT of the
 saved state that fired or went from the book (an `IN_FLIGHT` finding, `fired_seqs`): a fall
 of the leg toward a GTT's move, by at most its units on its side (`fired_moves`), is the
-GTT firing, and the leg resumes (`fired_verdict`). The GTT follower then decides it as it
+GTT firing, and the leg resumes (`fired_verdict`). A GTT whose child the read found (its
+TRIGGERED finding, `found_children`) moves the leg by what that child filled by the start's
+books, not by the GTT's units (`child_fills`; the review of unit N5d, round 5, finding 1):
+a child the order book shows cancelled, or still working, with nothing filled explains no
+fall, so a leg sold by hand meanwhile is a mismatch, and no exit follows the child for
+units the account no longer holds. A child the books do not show at all (a book that lags)
+moves the leg by the GTT's units, as before. The GTT follower then decides it as it
 does a GTT that fires during a session: its child found in the order book (or named by the
 sandbox's book) is bound as the leg's exit and its fills applied at their prices; with no
 child found, a fall by exactly the GTT's units from a settled reference is applied at the
@@ -56,6 +62,7 @@ from ._journal_gtt_rows import GttState
 from ._reconcile_rules import Kind, LegBooks, RestartKind
 from ._session_restore_gtts import AT_VENUE_STATES as AT_VENUE
 from ._session_restore_gtts import journal_rows
+from ._types import OrderStatus
 from .inbox import Envelope
 
 
@@ -75,23 +82,64 @@ def fired_seqs(deferred: Iterable[Envelope]) -> frozenset[int]:
 ENTRY_ROLE = "order"
 
 
+def found_children(deferred: Iterable[Envelope]) -> dict[int, str]:
+    """The broker order ID of the child the start's read found for each of the journal's
+    GTTs (by `seq`), from the order worker's TRIGGERED findings among what it posted during
+    the start's reads (`deferred`)."""
+    return {
+        envelope.message.news.seq: envelope.message.news.order_id
+        for envelope in deferred
+        if isinstance(envelope.message, GttNews)
+        and isinstance(envelope.message.news, GttOutcome)
+        and envelope.message.news.event is GttEvent.TRIGGERED
+        and envelope.message.news.order_id
+    }
+
+
+def child_fills(books: LegBooks, order_id: str) -> int | None:
+    """The units the child order `order_id` of a fired GTT filled by the start's `books` of
+    its leg (module docstring): its trades in the trade book, or all its units when the
+    order book shows it complete; None when neither book shows it (what it filled is not
+    known)."""
+    filled = books.fills(order_id)[0]
+    row = books.row(order_id)
+    if row is None:
+        return filled or None
+    if row.status is OrderStatus.COMPLETE:
+        filled = max(filled, row.quantity)
+    return filled
+
+
 def fired_moves(
-    gtts: Sequence[Mapping[str, Any]], seqs: Mapping[int, int], fired: frozenset[int]
+    gtts: Sequence[Mapping[str, Any]],
+    seqs: Mapping[int, int],
+    fired: frozenset[int],
+    filled: Mapping[int, int],
 ) -> frozenset[int]:
     """The signed moves the GTTs of a saved or carried state (`gtts`, the kernel's state
     rows) make in their leg's units by firing, of those bound (`seqs`: kernel id to the
     journal's GTT) to a GTT the start found fired or gone (`fired`): a SELL lowers the
-    units, a BUY raises them."""
-    return frozenset(_each_move(gtts, seqs, fired))
+    units, a BUY raises them. A GTT whose child was found moves them by the units the
+    books show that child filled (`filled`, by the journal's `seq`; at most the GTT's),
+    none when it filled none (module docstring)."""
+    return frozenset(_each_move(gtts, seqs, fired, filled))
 
 
 def _each_move(
-    gtts: Sequence[Mapping[str, Any]], seqs: Mapping[int, int], fired: frozenset[int]
+    gtts: Sequence[Mapping[str, Any]],
+    seqs: Mapping[int, int],
+    fired: frozenset[int],
+    filled: Mapping[int, int],
 ) -> Iterator[int]:
-    """The signed move of each GTT of `gtts` that `fired_moves` counts, one per GTT."""
+    """The signed move of each GTT of `gtts` that `fired_moves` counts, one per GTT that
+    moves its leg."""
     for gtt in gtts:
-        if seqs.get(int(gtt["gtt"])) in fired:
-            units = round(float(gtt["terms"]["units"]))
+        seq = seqs.get(int(gtt["gtt"]))
+        if seq not in fired:
+            continue
+        units = round(float(gtt["terms"]["units"]))
+        units = min(units, filled[seq]) if seq in filled else units
+        if units:
             yield units if gtt["terms"]["side"] == "BUY" else -units
 
 
@@ -121,10 +169,10 @@ def saved_gtts(
     when the journal cannot be read."""
     rows = journal_rows(journal, name, day, saved.bindings)
     seqs = {gtt_id: row.seq for gtt_id, row in rows.items()}
-    moves = saved_moves(saved, seqs, deferred)
+    moves = saved_moves(saved, seqs, deferred, books)
     gtts = saved.live_state.get("gtts") or []
     entry_gtts = [gtt for gtt in gtts if gtt.get("role") == ENTRY_ROLE]
-    entries = tuple(_each_move(entry_gtts, seqs, fired_seqs(deferred)))
+    entries = tuple(_each_move(entry_gtts, seqs, fired_seqs(deferred), {}))
     children = set()
     for row in journal.day_gtts(name, day=day):
         child = journal.gtt_child(row.seq)
@@ -154,15 +202,21 @@ def _fired_units(journal: Any, row: Any, books: LegBooks) -> int:
 
 
 def saved_moves(
-    saved: Any, seqs: Mapping[int, int], deferred: Iterable[Envelope]
+    saved: Any, seqs: Mapping[int, int], deferred: Iterable[Envelope], books: LegBooks
 ) -> frozenset[int]:
     """The moves of `saved`'s GTTs (a `_session_saved.Saved` of today) by firing, of those
-    the start found fired or gone (module docstring). `seqs` binds each kernel GTT to the
+    the start found fired or gone (module docstring), each whose child the start found by
+    what that child filled in its leg's `books`. `seqs` binds each kernel GTT to the
     journal's GTT: the save's bindings, and for a GTT whose place was under way at the save
     (none bound yet) the journal's GTT of the day with its kernel id
     (`_session_restore_gtts.journal_rows`), which the place recorded before it was sent."""
     gtts = saved.live_state.get("gtts") or []
-    return fired_moves(gtts, seqs, fired_seqs(deferred))
+    filled = {}
+    for seq, order_id in found_children(deferred).items():
+        units = child_fills(books, order_id)
+        if units is not None:
+            filled[seq] = units
+    return fired_moves(gtts, seqs, fired_seqs(deferred), filled)
 
 
 def fired_verdict(
@@ -211,9 +265,11 @@ def _toward(difference: int, move: int) -> bool:
 __all__ = [
     "ENTRY_ROLE",
     "SavedGtts",
+    "child_fills",
     "fired_moves",
     "fired_seqs",
     "fired_verdict",
+    "found_children",
     "saved_gtts",
     "saved_moves",
     "unseen_entry",

@@ -23,7 +23,10 @@ the style of the venue map's orders (`venue_map`).
   place under way the settle could not tell is then unsettled: `_carried_place`). The
   answer to a modify or cancel of a GTT the kernel holds fired (its fire found while the
   call waited: a restart's settle of a modify the crash caught under way, the review of
-  unit N5d, round 4) changes nothing: the kernel follows its child.
+  unit N5d, round 4) changes nothing: the kernel follows its child; nor does one of a GTT
+  the kernel holds ended (the follower's finding that it ended outside the session went
+  to the loop first, round 5). A GTT whose modify waits for its answer that fired on the
+  modify's units takes the modify as made before its fire (`fired_on_modify`).
 - **Findings to kernel calls.** TRIGGERED and CHILD_MISSED `apply_gtt_triggered`, whose
   child order the session binds (`_session_gtts`); EXPIRED and REJECTED
   `apply_gtt_ended`; ENDED_OUTSIDE `apply_gtt_cancelled` as not asked for, after which
@@ -231,9 +234,9 @@ class GttMap(GttTakeBack):
         known.settling = False
         if request.action is GttAction.CANCEL:
             known.cancel_sent = False
-        if kind in _CHANGES and self._fired(gtt_id):
+        if kind in _CHANGES and (self._fired(gtt_id) or self._ended(gtt_id)):
             logger.info(
-                "%s: GTT g%d fired before the answer to its %s (%s): nothing applied",
+                "%s: GTT g%d fired or ended before the answer to its %s (%s): nothing applied",
                 self._strategy,
                 gtt_id,
                 request.action.value,
@@ -304,8 +307,12 @@ class GttMap(GttTakeBack):
 
     def _triggered(self, known: KernelGtt, outcome: GttOutcome) -> GttHandled:
         """The kernel follows the fired GTT's child as an order of its own; a child found
-        is bound in the journal by the order worker (`BindGttChild`)."""
+        is bound in the journal by the order worker (`BindGttChild`). A GTT whose modify
+        waits for its answer that fired on the modify's units (`fired_on_modify`) takes
+        the modify as made first, so the child is followed on the terms it fired on."""
         try:
+            if fired_on_modify(self._engine.gtt(outcome.gtt_id), outcome.units):
+                self._engine.apply_gtt_modified(outcome.gtt_id)
             child = int(self._engine.apply_gtt_triggered(outcome.gtt_id, self._now()))
         except VenueRefusalError as error:
             return GttHandled(GttApplied.NOTHING, refused=refusal_words(outcome.gtt_id, error))
@@ -342,6 +349,22 @@ class GttMap(GttTakeBack):
         return ""
 
 
+def fired_on_modify(view: Mapping[str, Any] | None, units: int) -> bool:
+    """Whether a kernel GTT (its `view`, None for an unknown one) whose modify waits for
+    its answer fired on that modify's terms: the child order the follower found, or the
+    leg's move it took as a missed child, is for `units`, the modify's units and not the
+    ones it rests with (a partial exit's cut that reached the broker, its answer lost at a
+    crash; the review of unit N5d, round 5, finding 3). A modify of the same units (a
+    trail) changes no units, so the child is followed on them either way."""
+    if view is None or view["state"] != "ModifyPending" or not units:
+        return False
+    pending = view.get("pending")
+    if pending is None:
+        return False
+    resting = round(float(view["quantity_units"]))
+    return round(float(pending["quantity_units"])) == units != resting
+
+
 def _carried_place(engine: Any, request: GttRequest) -> bool:
     """Whether `request` settles a place under way (`seq` given) of a GTT the kernel holds
     resting: one carried from an earlier day, which the restore rests whatever its place's
@@ -361,4 +384,4 @@ def _priority(known: KernelGtt, action: GttAction, terms: GttTerms) -> Priority:
     return Priority.ADJUST if trailing else Priority.PROTECT
 
 
-__all__ = ["GTT_COMMANDS", "GttMap"]
+__all__ = ["GTT_COMMANDS", "GttMap", "fired_on_modify"]

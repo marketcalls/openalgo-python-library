@@ -245,8 +245,9 @@ def test_a_stop_gtt_gone_after_the_save_whose_child_did_not_fill_is_never_taken_
     # units, so nothing is recorded as a fill. The record carries the leg with its GTT, which
     # its save's settled read confirms resting (its state history, the lead's ruling N5d-1);
     # Tuesday's follower finds it ended with the units unchanged: protected again with one
-    # stop GTT where the book shows it gone, entries locked where the book shows it
-    # triggered (its child may work unlisted). Nothing is ever sold.
+    # stop GTT, whether the book shows it gone or triggered (it last rested on Monday, and
+    # Tuesday's order book holds no child of it: Monday's DAY child ended with Monday's
+    # close; the review of unit N5d, round 5, finding 2). Nothing is ever sold.
     world = gone_after_the_save(
         make_fake_openalgo,
         monkeypatch,
@@ -265,14 +266,9 @@ def test_a_stop_gtt_gone_after_the_save_whose_child_did_not_fill_is_never_taken_
     assert [c.what for c in later if c.what == "placeorder"] == []
     assert len([g for g in gtts(world) if g[0] == "active"]) <= 1
     assert held(world) == 10
-    # A book of active GTTs only (the broker's, or the sandbox's as seen on 2026-11-27)
-    # shows it gone; one with history rows shows it triggered.
-    triggered_row = history
-    if triggered_row:
-        assert any(lock.reason == "gtt_unresolved" for lock in outcome.locks)
-    else:
-        assert [c.what for c in later] == ["placegttorder"]
-        assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 497.0, "SELL")]
+    assert [c.what for c in later] == ["placegttorder"]
+    assert [g for g in gtts(world) if g[0] == "active"] == [("active", 10, 497.0, "SELL")]
+    assert not any(lock.reason == "gtt_unresolved" for lock in outcome.locks)
 
 
 @MODES

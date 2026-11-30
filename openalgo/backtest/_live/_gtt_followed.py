@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .._series import ist_time
 from ._gtt_book import GttRow, Seen
 from ._gtt_reads import LegKey
 from ._gtt_types import GttEvent, GttOutcome
@@ -51,6 +52,12 @@ class Followed:
     def leg(self) -> LegKey:
         """The leg the GTT holds: (symbol, exchange, product)."""
         return self.gtt.symbol, self.gtt.exchange, self.gtt.product
+
+    def rested_on_day_of(self, at_ns: int) -> bool:
+        """Whether the last read that showed the GTT resting was on the IST day of `at_ns`
+        (UTC ns); False when no read showed it resting."""
+        rested = self.active_ns
+        return rested is not None and ist_time(rested).date() == ist_time(at_ns).date()
 
 
 def other_terms(followed: Followed, row: GttRow) -> str:

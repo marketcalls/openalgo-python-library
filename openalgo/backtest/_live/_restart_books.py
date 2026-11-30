@@ -196,7 +196,7 @@ def _found(
     places: tuple[FiredPlace, ...] = ()
     if saved is not None and fired is not None and alone:
         figures = (units, leg.units)
-        places = fired_places(saved, journal, day, each.name, start.deferred, figures)
+        places = fired_places(saved, journal, day, each.name, start.deferred, figures, leg)
         fired |= {place.move for place in places}
         own |= {place.order_id for place in places}
     stop = working_stop_words(saved, journal, leg)

@@ -16,8 +16,15 @@ a GTT's child (3.2 rule 2: `taken`).
 round 5) is decided by what its leg's units say against its reference (`_gtt_units`):
 fallen (or, for a strategy's GTT entry, risen) by its units, it fired with its child
 missed; unchanged, it ended outside the session, unless the book's row says it triggered
-(the lead's ruling N3b-0 (a): a child of it may work unlisted, so it is a MISMATCH); moved
-by anything else, or with no reference, a MISMATCH. A read made while the session's own
+and a read showed it resting today (the lead's ruling N3b-0 (a): a child of it may work
+unlisted, so it is a MISMATCH). A triggered GTT that last rested on an earlier day (one
+carried overnight, or rebuilt from an earlier day's save) with today's order book holding
+no child of it ended as well (the review of unit N5d, round 5, finding 2): a child of a
+fire on an earlier day was a DAY order that day's close ended, and a fire of today would
+have placed its child in today's order book, which the follower read for
+`_gtt_child.CHILD_SEARCH_S`; the leg is protected again (3.4), as a book of active GTTs
+only, which lists no triggered row, already has it. Moved by anything else, or with no
+reference, a MISMATCH. A read made while the session's own
 fills on the leg had not settled, or whose units could not be read, decides nothing until
 the wait for a settled read is over (`_gtt_reads.BookRead.waited_out`): then it is a
 MISMATCH too.
@@ -70,18 +77,31 @@ class GttOutcomes:
         self._references = references
         self._now = now
         self._children: set[str] = set()
+        # By journal GTT: a message to post right after its next outcome that resolves it.
+        self._after: dict[int, Message] = {}
 
     def post(self, followed: Followed, event: GttEvent, **fields: Any) -> None:
-        """Post the outcome `event` of `followed`'s GTT (`_gtt_followed.outcome_of`)."""
+        """Post the outcome `event` of `followed`'s GTT (`_gtt_followed.outcome_of`), then
+        the message held for it (`after`) when the outcome resolves the GTT."""
         gtt = followed.gtt
         logger.info("GTT %s of %s: %s", gtt.trigger_id, gtt.strategy, event.value)
         self._post(GttNews(outcome_of(followed, event, **fields)))
+        held = self._after.pop(gtt.seq, None) if event.resolves else None
+        if held is not None:
+            self._post(held)
 
-    def triggered(self, followed: Followed, child: str) -> None:
-        """`followed`'s GTT fired and placed order `child`, which the session binds."""
+    def after(self, seq: int, message: Message) -> None:
+        """Post `message` right after the next outcome of GTT `seq` that resolves it (any
+        but IN_FLIGHT), so the loop takes that finding first."""
+        self._after[seq] = message
+
+    def triggered(self, followed: Followed, child: str, units: int) -> None:
+        """`followed`'s GTT fired and placed order `child` for `units` (the units of the
+        terms it fired on, as the books show the child or its row; 0 when they cannot be
+        read), which the session binds."""
         self._children.add(child)
         self._stop(followed.gtt.seq)
-        self.post(followed, GttEvent.TRIGGERED, order_id=child)
+        self.post(followed, GttEvent.TRIGGERED, order_id=child, units=units)
 
     def missed(
         self,
@@ -146,12 +166,21 @@ class GttOutcomes:
         if found.sign is UnitsSign.FIRED:
             self.missed(followed, found.terms or followed.gtt.terms, trades(), fired)
         elif found.sign is UnitsSign.UNCHANGED and fired is not None:
-            words = (
-                "the GTT book shows it triggered, yet no child of it was found and the "
-                "position is unchanged: its child may work unlisted, so it is not taken as "
+            if followed.rested_on_day_of(self._now()):
+                words = (
+                    "the GTT book shows it triggered, yet no child of it was found and the "
+                    "position is unchanged: its child may work unlisted, so it is not taken "
+                    "as ended outside the session"
+                )
+                self.unresolved(followed, words)
+                return
+            note = (
+                "the GTT book shows it triggered and it last rested on an earlier day, with "
+                "no child of it in today's order book and the position unchanged: the "
+                "child of a fire before today was a DAY order its day's close ended, so it "
                 "ended outside the session"
             )
-            self.unresolved(followed, words)
+            self.end(followed, GttEvent.ENDED_OUTSIDE, note, held=found.units)
         elif found.sign is UnitsSign.UNCHANGED:
             note = "gone with no child found and the position unchanged: ended outside the session"
             self.end(followed, GttEvent.ENDED_OUTSIDE, note, held=found.units)

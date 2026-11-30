@@ -179,7 +179,8 @@ class GttEvent(enum.Enum):
 class GttOutcome:
     """A finding of the GTT follower about the journal's GTT `seq` (`event`, module
     docstring), of `strategy`'s kernel GTT `gtt_id`, broker GTT `trigger_id`: for
-    TRIGGERED the child's broker `order_id`; for CHILD_MISSED the `units` and `price` of
+    TRIGGERED the child's broker `order_id` and its `units` (those of the terms it fired
+    on, 0 when the books could not show them); for CHILD_MISSED the `units` and `price` of
     the fill the position's move stands for, and its `flags`; for MISMATCH the order IDs
     that could each be its child (`candidates`); for ENDED_OUTSIDE the leg's signed units
     at the broker in the read that judged it (`held`, None for none read); `message` says
