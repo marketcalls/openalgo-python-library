@@ -206,8 +206,8 @@ class PortfolioResult(PortfolioExport):
 
     @property
     def fills(self) -> pd.DataFrame:
-        """Every strategy's fills (`Result.fills`), in time order: by slice, then by the
-        step of the slice's sequence they filled at."""
+        """Every strategy's fills (`Result.fills`), in time order: by the time each
+        happened, then by slice and the step of the slice's sequence they filled at."""
         return _portfolio_tables.combined(self._results, "fills")
 
     @property

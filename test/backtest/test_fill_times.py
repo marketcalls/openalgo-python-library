@@ -114,3 +114,46 @@ def test_the_charges_of_a_fill_at_the_close_are_timed_with_it():
     assert list(costs["time"]) == [
         moment for day in DAYS for moment in (at(day, 9, 15), at(day, 15, 30))
     ]
+
+
+def minute_bars(price: float) -> pd.DataFrame:
+    """Flat one-minute bars at `price` over each session of DAYS, 09:15 to 15:30."""
+    sessions = [pd.date_range(at(day, 9, 15), at(day, 15, 29), freq="1min") for day in DAYS]
+    index = sessions[0].append(sessions[1:])
+    prices = {name: price for name in ("open", "high", "low", "close")}
+    return pd.DataFrame({**prices, "volume": 1_000.0}, index=index)
+
+
+class HourlyRoundTrips(bt.Strategy):
+    """Buys one INFY share at an hourly close while flat and sells it at the next, CNC."""
+
+    symbol, exchange, interval, product = "INFY", "NSE", "1h", "CNC"
+
+    def on_bar(self, bar):
+        if self.position.is_flat:
+            self.buy(qty=1)
+        else:
+            self.sell(qty=1)
+
+
+def test_a_portfolios_fills_are_in_the_order_of_their_times():
+    # Review round 1 of unit N5f, finding 3: the daily strategy's exit at 15:30 comes after
+    # the hourly strategy's fills of that session, though it filled in a slice opened at
+    # 09:15. The hourly orders decided at 15:30 could fill only the next session, and are
+    # refused.
+    pf = bt.backtest(
+        [BuysAtEachOpen, HourlyRoundTrips],
+        data={"SBIN": daily_bars(), "INFY": minute_bars(1_500.0)},
+        capital=1_000_000,
+        costs=None,
+        slippage=0,
+    )
+    fills = pf.fills
+
+    first_session = fills[fills["time"].dt.date == DAYS[0]]
+    assert list(zip(first_session["strategy"], first_session["time"], strict=True)) == [
+        ("BuysAtEachOpen", at(DAYS[0], 9, 15)),
+        *[("HourlyRoundTrips", at(DAYS[0], hour, 15)) for hour in range(10, 16)],
+        ("BuysAtEachOpen", at(DAYS[0], 15, 30)),
+    ]
+    assert fills["time"].is_monotonic_increasing
