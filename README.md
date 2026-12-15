@@ -2640,6 +2640,12 @@ The `examples/` directory in the source repository contains runnable scripts:
 - `options_examples.py` — Options API (Greeks, symbol resolution, orders)
 - `telegram_examples.py` — Telegram notification API
 
+## Openflare Technologies Ecosystem
+
+This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.
+
+Website: [openflare.in](https://openflare.in)
+
 ## License
 
 MIT — see the [LICENSE](LICENSE) file for details.
