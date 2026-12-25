@@ -4,6 +4,7 @@ OpenAlgo Python Library
 """
 
 from .base import BaseAPI
+from .historify import Historify
 from .orders import OrderAPI
 from .gtt import GTTAPI
 from .data import DataAPI
@@ -34,6 +35,11 @@ class api(OrderAPI, GTTAPI, DataAPI, AccountAPI, FeedAPI, OptionsAPI,
     """
     OpenAlgo API client class
     """
+    @property
+    def historify(self):
+        """Manage the Historify watchlist, downloads and schedules."""
+        return Historify(self)
+
     def __init__(self, api_key, host="http://127.0.0.1:5000", version="v1", timeout=120.0,
                  ws_port=None, ws_url=None, verbose=False, auto_reconnect=True):
         """

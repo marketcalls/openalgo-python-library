@@ -10,6 +10,35 @@ A Python library for algorithmic trading using OpenAlgo's REST APIs and WebSocke
 - General Documentation: https://docs.openalgo.in
 - Source: https://github.com/marketcalls/openalgo-python-library
 
+## Historify automation
+
+On servers with the Historify API, use the administrator's API key to manage
+the shared watchlist and start background downloads. Check the returned
+status before polling. Scheduling creates a persistent, recurring job.
+
+~~~python
+import os
+from openalgo import api
+
+with api(api_key=os.environ["OPENALGO_API_KEY"]) as client:
+    h = client.historify
+    print(h.add_to_watchlist(symbol="NIFTY", exchange="NSE_INDEX"))
+    print(h.bulk_to_watchlist(symbols=[{"symbol": "SBIN", "exchange": "NSE"}]))
+    print(h.list_watchlist())
+    job = h.download(from_date="2026-03-22", to_date="2026-04-22",
+                     data_interval="daily", incremental=False)
+    if job["status"] == "success":
+        print(h.job_status(job_id=job["job_id"]))
+    print(h.create_schedule(schedule_type="daily", run_time="18:00",
+                            data_interval="daily", lookback_days=1))
+    print(h.remove_from_watchlist(symbol="SBIN", exchange="NSE"))
+~~~
+
+Use daily or 1m candles. Daily run times use India time. For interval
+schedules pass schedule_type="interval", interval_value and interval_unit
+("minutes" or "hours") in place of run_time. Inspect failed in the bulk
+response for individual rejections. Manage existing schedules in Historify.
+
 ## What's New in 2.4.1
 
 Charges closer to what most brokers bill, MCX options and NSE currency derivatives costed,
